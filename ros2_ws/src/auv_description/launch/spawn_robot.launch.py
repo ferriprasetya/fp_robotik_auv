@@ -14,6 +14,7 @@ from launch.actions import (
 )
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def launch_setup(context, *args, **kwargs):
@@ -31,7 +32,7 @@ def launch_setup(context, *args, **kwargs):
     )
     world = LaunchConfiguration("world").perform(context)
     bridge_config = LaunchConfiguration("bridge_config").perform(context)
-    use_sim_time = LaunchConfiguration("use_sim_time").perform(context)
+    use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
     spawn_x = LaunchConfiguration("spawn_x").perform(context)
     spawn_y = LaunchConfiguration("spawn_y").perform(context)
     spawn_z = LaunchConfiguration("spawn_z").perform(context)
