@@ -19,7 +19,8 @@ def generate_launch_description():
              parameters=[clock, contract, {'depth_type': LaunchConfiguration('depth_type')}],
              output='screen'),
         Node(package='robot_localization', executable='ekf_node', name='auv_ekf',
-             parameters=[PathJoinSubstitution([config, 'ekf.yaml']), clock], output='screen'),
+             parameters=[PathJoinSubstitution([config, 'ekf.yaml']), clock],
+             remappings=[('odometry/filtered', '/odom/filtered')], output='screen'),
         Node(package='auv_control_lowlevel', executable='thruster_allocator_node',
              parameters=[PathJoinSubstitution([config, 'thruster_allocator.yaml']), clock, contract,
                          {'stabilize_roll_pitch': ParameterValue(
