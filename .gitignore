@@ -1,0 +1,42 @@
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# RL Training logs & large checkpoints (keep exported .onnx if needed)
+rl_training/logs/
+rl_training/runs/
+rl_training/checkpoints/
+wandb/
+*.zip
+*.pt
+*.pth
+
+# ROS 2 Bags & large media
+*.bag
+*.db3
+*.mcap
+*.mp4
+*.mkv
+evaluation/bags/
+evaluation/results/*.png
+evaluation/results/*.csv
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+

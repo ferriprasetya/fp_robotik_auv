@@ -1,0 +1,85 @@
+# Shared Hydrodynamics & Robot Parameters Contract (T1.1)
+# Digunakan bersama oleh:
+# - Anggota 1: Gazebo SDF BlueROV2 Heavy (auv_description)
+# - Anggota 3: Thruster Allocation Matrix / TAM (auv_control_lowlevel)
+# - Anggota 5: Fossen 6-DOF Gymnasium Env (rl_training/envs)
+
+environment:
+  fluid_density: 1025.0 # kg/m^3 (seawater)
+  gravity: 9.81 # m/s^2
+  physics_step: 0.001 # 1 ms (1000 Hz Gazebo solver)
+  control_dt: 0.02 # 50 Hz control loop
+  max_nominal_current: 0.5 # m/s lateral cross-current (E2)
+  dr_current_range: [0.0, 0.6] # m/s Domain Randomization range
+
+robot:
+  name: "bluerov2_heavy"
+  mass: 11.5 # kg (sesuaikan final saat T1.1)
+  buoyancy_volume: 0.01122 # m^3 (neutral buoyancy: m / rho)
+  cog: [0.0, 0.0, 0.0] # Center of Gravity [x, y, z] (m)
+  cob: [0.0, 0.0, 0.02] # Center of Buoyancy [x, y, z] (m) -> restoring torque Roll/Pitch
+  inertia_diagonal: [0.16, 0.16, 0.28] # [Ixx, Iyy, Izz] (kg*m^2)
+
+  # Added Mass M_A (diagonal approximation, kg & kg*m^2)
+  added_mass_diagonal: [5.5, 12.7, 14.57, 0.12, 0.12, 0.12]
+
+  # Linear Drag D_L (N/(m/s) & N*m/(rad/s))
+  linear_drag_diagonal: [4.03, 6.22, 5.18, 0.07, 0.07, 0.07]
+
+  # Quadratic Drag D_Q (N/(m/s)^2 & N*m/(rad/s)^2)
+  quadratic_drag_diagonal: [18.18, 21.66, 36.99, 1.55, 1.55, 1.55]
+
+actuation:
+  num_thrusters: 8
+  max_thrust_per_thruster: 40.0 # N (T200 approx)
+  # BlueROV2 Heavy 8-thruster layout in base_link frame (ENU: +X forward, +Y left, +Z up)
+  # T1..T4: horizontal vectored (45 deg), T5..T8: vertical heave/roll/pitch
+  thrusters:
+    - id: 1
+      name: "thruster_1_front_right"
+      position: [0.1355, -0.100, -0.0725]
+      direction: [0.7071, 0.7071, 0.0]
+    - id: 2
+      name: "thruster_2_front_left"
+      position: [0.1355, 0.100, -0.0725]
+      direction: [0.7071, -0.7071, 0.0]
+    - id: 3
+      name: "thruster_3_rear_right"
+      position: [-0.1475, -0.100, -0.0725]
+      direction: [-0.7071, 0.7071, 0.0]
+    - id: 4
+      name: "thruster_4_rear_left"
+      position: [-0.1475, 0.100, -0.0725]
+      direction: [-0.7071, -0.7071, 0.0]
+    - id: 5
+      name: "thruster_5_vert_front_right"
+      position: [0.120, -0.218, 0.0]
+      direction: [0.0, 0.0, 1.0]
+    - id: 6
+      name: "thruster_6_vert_front_left"
+      position: [0.120, 0.218, 0.0]
+      direction: [0.0, 0.0, 1.0]
+    - id: 7
+      name: "thruster_7_vert_rear_right"
+      position: [-0.120, -0.218, 0.0]
+      direction: [0.0, 0.0, 1.0]
+    - id: 8
+      name: "thruster_8_vert_rear_left"
+      position: [-0.120, 0.218, 0.0]
+      direction: [0.0, 0.0, 1.0]
+  # Wrench scaling limits for RL Action Space [-1, 1] -> [tau_x, tau_y, tau_z, tau_psi]
+  wrench_limits:
+    fx_max: 80.0 # N (Surge)
+    fy_max: 80.0 # N (Sway)
+    fz_max: 100.0 # N (Heave)
+    tau_psi_max: 25.0 # N*m (Yaw)
+
+inspection:
+  ideal_standoff_distance: 1.5 # m
+  standoff_min: 1.2 # m
+  standoff_max: 1.8 # m
+  station_keep_duration: 5.0 # seconds
+  station_keep_error_tol: 0.15 # m
+  sonar_max_range: 6.0 # m
+  sonar_elevation_bins: 3
+  sonar_azimuth_bins: 5

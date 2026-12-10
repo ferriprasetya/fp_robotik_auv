@@ -1,0 +1,89 @@
+# ros_gz_bridge configuration (PIC: Anggota 2)
+# Sinkron dengan contracts/topics_contract.md (Section 1.1) dan SDF Anggota 1.
+
+# --- Simulation Clock ---
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+# --- Sensors (Gazebo -> ROS 2) ---
+- ros_topic_name: "/imu/data"
+  gz_topic_name: "/bluerov2/imu"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/dvl/vel"
+  gz_topic_name: "/bluerov2/dvl/velocity"
+  ros_type_name: "geometry_msgs/msg/TwistWithCovarianceStamped"
+  gz_type_name: "gz.msgs.TwistWithCovariance"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/depth"
+  gz_topic_name: "/bluerov2/depth/pressure"
+  ros_type_name: "sensor_msgs/msg/FluidPressure"
+  gz_type_name: "gz.msgs.FluidPressure"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/cam/rgb"
+  gz_topic_name: "/bluerov2/camera/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/sonar"
+  gz_topic_name: "/bluerov2/sonar/points"
+  ros_type_name: "sensor_msgs/msg/PointCloud2"
+  gz_type_name: "gz.msgs.PointCloudPacked"
+  direction: GZ_TO_ROS
+
+# --- 8 Thrusters Actuation (ROS 2 -> Gazebo) ---
+- ros_topic_name: "/thrusters/cmd_1"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_1_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_2"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_2_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_3"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_3_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_4"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_4_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_5"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_5_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_6"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_6_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_7"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_7_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/thrusters/cmd_8"
+  gz_topic_name: "/model/bluerov2_heavy/joint/thruster_8_joint/cmd_thrust"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
