@@ -150,16 +150,27 @@ should decide between `override_timestamps_with_wall_time` or a small relay.
   `DVL linear z = 0.97 m/s`.
 - A2 bridge: `/imu/data`, `/dvl/vel`, `/depth`, `/cam/rgb`, `/sonar`,
   `/clock`, and all `/thrusters/cmd_*` appeared and carried data.
+- RTX 4060 Laptop GPU is visible in WSL and OGRE2 uses it (5-8% utilization,
+  ~1.1 GB). Measured in **simulation time** from `/clock`:
+
+  | Topic | Measured | Target |
+  | --- | ---: | ---: |
+  | `/imu/data` | 199.67 Hz | 200 Hz |
+  | `/dvl/vel` | 10.00 Hz | 10 Hz |
+  | `/depth` | 20.00 Hz | 20 Hz |
+  | `/cam/rgb` | 30.00 Hz | 30 Hz |
+  | `/sonar` | 15.00 Hz | 15 Hz |
 
 Environment caveats:
 
-- The WSL machine runs the 1 ms simulation at roughly 0.45x real time with
-  software rendering, so wall-clock `ros2 topic hz` is below the configured
-  rates. The SDF rates match the contract; validate the achieved rates on the
-  RTX laptop.
+- The WSL run reaches RTF ~0.50 with the 1 ms step and all sensors, so
+  wall-clock `ros2 topic hz` reads about half of the configured rates. The
+  GPU is not the bottleneck; CPU/physics is. The sensor rates in simulation
+  time are exact, which is what the contract specifies.
 - Headless OGRE2 in WSL returns a uniform camera image even for Gazebo's
-  official `camera_sensor.sdf`; the camera topic, frame and intrinsics are
-  correct. Validate the image content on the RTX laptop.
+  official `camera_sensor.sdf`; the camera topic, frame, intrinsics, and
+  update rate are correct. Check the image content in the GUI on the native
+  desktop.
 - The test world's seabed and pier are visual-only. DART's ODE collision
   detector aborts on static collision pairs in this WSL build. A2's real world
   should keep collisions and be tested on the target laptop; if the same ODE
