@@ -1,4 +1,5 @@
 import os
+import shlex
 
 from ament_index_python.packages import (
     get_package_prefix,
@@ -36,6 +37,7 @@ def launch_setup(context, *args, **kwargs):
     spawn_x = LaunchConfiguration("spawn_x").perform(context)
     spawn_y = LaunchConfiguration("spawn_y").perform(context)
     spawn_z = LaunchConfiguration("spawn_z").perform(context)
+    spawn_yaw = LaunchConfiguration("spawn_yaw").perform(context)
     spawn_delay = float(LaunchConfiguration("spawn_delay").perform(context))
 
     actions = [
@@ -53,7 +55,7 @@ def launch_setup(context, *args, **kwargs):
         actions.append(ExecuteProcess(cmd=command, output="screen"))
 
     robot_description = Command(
-        [FindExecutable(name="xacro"), " ", xacro_file]
+        [FindExecutable(name="xacro"), " ", shlex.quote(xacro_file)]
     )
 
     actions.append(
@@ -85,6 +87,8 @@ def launch_setup(context, *args, **kwargs):
             spawn_y,
             "-z",
             spawn_z,
+            "-Y",
+            spawn_yaw,
         ],
     )
     actions.append(TimerAction(period=spawn_delay, actions=[spawn]))
@@ -133,6 +137,7 @@ def generate_launch_description():
             DeclareLaunchArgument("spawn_x", default_value="0.0"),
             DeclareLaunchArgument("spawn_y", default_value="0.0"),
             DeclareLaunchArgument("spawn_z", default_value="0.0"),
+            DeclareLaunchArgument("spawn_yaw", default_value="0.0", description="Initial yaw in radians."),
             DeclareLaunchArgument(
                 "spawn_delay",
                 default_value="2.0",

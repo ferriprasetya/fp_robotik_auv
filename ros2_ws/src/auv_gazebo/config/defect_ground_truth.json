@@ -1,0 +1,37 @@
+{
+  "world_frame": "world",
+  "pier": {
+    "model": "submerged_pier",
+    "center_m": [3.0, 0.0, -3.65],
+    "shaft_radius_m": 0.55,
+    "shaft_height_m": 7.0,
+    "inspection_standoff_m": 1.5
+  },
+  "steel_pile": {
+    "model": "steel_pile",
+    "center_m": [5.2, 2.5, -4.45],
+    "radius_m": 0.14,
+    "height_m": 6.8,
+    "bottom_m": -7.85,
+    "top_m": -1.05
+  },
+  "negative_samples": [
+    {"id": "clean_concrete_01", "class": "none", "position_m": [2.45, 0.0, -5.8], "surface": "pier_shaft"},
+    {"id": "clean_steel_01", "class": "none", "position_m": [5.06, 2.5, -5.7], "surface": "steel_pile"}
+  ],
+  "defects": [
+    {"id": "crack_01", "class": "crack", "position_m": [2.444, 0.0, -3.29], "orientation_rpy_rad": [0.0, 0.0, 3.1416], "extent_m": [0.82, 0.014, 0.85], "structure": "submerged_pier.shaft", "asset": "concrete_cracks/meshes/cracks.obj", "visibility": "front-facing side; camera faces +X"},
+    {"id": "crack_02", "class": "crack", "position_m": [2.610, 0.416, -4.57], "orientation_rpy_rad": [0.0, 0.0, 2.35], "extent_m": [0.62, 0.014, 0.85], "structure": "submerged_pier.shaft", "asset": "concrete_cracks/meshes/cracks.obj", "visibility": "near-front side"},
+    {"id": "crack_03", "class": "crack", "position_m": [2.532, -0.310, -5.77], "orientation_rpy_rad": [0.0, 0.0, 3.72], "extent_m": [0.73, 0.014, 0.85], "structure": "submerged_pier.shaft", "asset": "concrete_cracks/meshes/cracks.obj", "visibility": "front/side during orbit"},
+    {"id": "corrosion_01", "class": "corrosion", "position_m": [5.091, 2.400, -5.55], "orientation_rpy_rad": [0.0, 0.0, -2.4], "extent_m": [0.34, 0.75, 0.01], "structure": "steel_pile", "asset": "steel_corrosion/meshes/rust.obj", "visibility": "one radial face"},
+    {"id": "corrosion_02", "class": "corrosion", "position_m": [5.113, 2.380, -4.20], "orientation_rpy_rad": [0.0, 0.0, -2.2], "extent_m": [0.30, 0.56, 0.01], "structure": "steel_pile", "asset": "steel_corrosion/meshes/rust.obj", "visibility": "one radial face"},
+    {"id": "corrosion_03", "class": "corrosion", "position_m": [5.322, 2.584, -3.65], "orientation_rpy_rad": [0.0, 0.0, 0.6], "extent_m": [0.28, 0.50, 0.01], "structure": "steel_pile", "asset": "steel_corrosion/meshes/rust.obj", "visibility": "one radial face"},
+    {"id": "corrosion_04", "class": "corrosion", "position_m": [5.196, 2.648, -4.90], "orientation_rpy_rad": [0.0, 0.0, 1.6], "extent_m": [0.38, 0.68, 0.01], "structure": "steel_pile", "asset": "steel_corrosion/meshes/rust.obj", "visibility": "one radial face"},
+    {"id": "biofouling_01", "class": "biofouling", "position_m": [2.440, 0.0, -4.90], "orientation_rpy_rad": [0.0, 0.0, 3.1416], "extent_m": [0.30, 0.48, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "front-facing side"},
+    {"id": "biofouling_02", "class": "biofouling", "position_m": [2.440, 0.0, -6.40], "orientation_rpy_rad": [0.0, 0.0, 3.1416], "extent_m": [0.38, 0.55, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "front-facing side"},
+    {"id": "biofouling_03", "class": "biofouling", "position_m": [3.348, 0.439, -4.20], "orientation_rpy_rad": [0.0, 0.0, 0.9], "extent_m": [0.28, 0.40, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "side during orbit"},
+    {"id": "biofouling_04", "class": "biofouling", "position_m": [2.678, -0.988, -2.90], "orientation_rpy_rad": [0.0, 0.0, 4.1], "extent_m": [0.24, 0.34, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "side during orbit"},
+    {"id": "biofouling_05", "class": "biofouling", "position_m": [2.670, 0.454, -5.50], "orientation_rpy_rad": [0.0, 0.0, 2.2], "extent_m": [0.25, 0.36, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "side during orbit"},
+    {"id": "biofouling_06", "class": "biofouling", "position_m": [3.355, -0.434, -6.50], "orientation_rpy_rad": [0.0, 0.0, 5.4], "extent_m": [0.30, 0.42, 0.01], "structure": "submerged_pier.shaft", "asset": "marine_biofouling/meshes/algae.obj", "visibility": "side during orbit"}
+  ]
+}
