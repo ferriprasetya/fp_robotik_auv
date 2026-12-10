@@ -1,19 +1,172 @@
-# `auv_description` — PIC: Anggota 1
+# `auv_description` — BlueROV2 Heavy (PIC: Anggota 1)
 
-## Tugas Utama (T2.1)
-1. Setup & modifikasi URDF/SDF **BlueROV2 Heavy** (`urdf/`) beserta 8 *thruster* dan seluruh sensor:
-   * IMU (`200 Hz`)
-   * DVL (`10 Hz`)
-   * Stereo RGB-D / RGB Camera (`30 fps`, atau `640x480 @ 15 fps` jika berat)
-   * Multibeam Sonar (`gpu_lidar` `15 Hz`)
-   * Depth sensor (`20 Hz`)
-2. Konfigurasi plugin Gazebo Harmonic:
-   * `buoyancy` ($\rho = 1025\text{ kg/m}^3$, *neutral buoyancy*)
-   * `hydrodynamics` (added mass, linear & quadratic drag — sinkron dengan `contracts/hydrodynamics_params.yaml`)
-   * `thruster` (8 channels)
-   * Physics solver step `1 ms` (`1000 Hz`)
+Native Gazebo Harmonic SDF model, sensor suite, and two small Gazebo systems
+for the DVL and depth sensor. The URDF in this package is TF-only; all physics
+and Gazebo plugins live in the SDF.
 
-## Definition of Done
-* BlueROV2 mencapai *neutral buoyancy* stabil di Gazebo Harmonic.
-* 4 stream sensor aktif pada frekuensi target dan sesuai dengan `contracts/topics_contract.md`.
+## Layout
 
+```
+auv_description/
+├── urdf/
+│   ├── bluerov2_heavy.sdf            # native Gazebo model (source of truth)
+│   └── bluerov2_heavy.urdf.xacro     # TF frames for robot_state_publisher/RViz
+├── meshes/bluerov2_heavy/            # BlueROV2 Heavy visual meshes (glTF)
+├── meshes/licenses/                  # Apache-2.0 LICENSE + NOTICE
+├── config/gazebo_params.yaml         # human-readable parameter mirror
+├── launch/spawn_robot.launch.py      # spawn robot (+ optional gz/bridge)
+├── worlds/auv_test.sdf               # standalone sensor test world
+├── src/                              # DVL + depth Gazebo systems
+├── hooks/                            # GZ_SIM_SYSTEM_PLUGIN_PATH hook
+└── test/test_model_contract.py       # SDF/YAML/URDF contract checks
+```
+
+## Build
+
+Ubuntu 22.04/24.04, ROS 2 Jazzy or Humble, Gazebo Harmonic:
+
+```bash
+cd ros2_ws
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-select auv_description
+source install/setup.bash
+colcon test --packages-select auv_description
+```
+
+## Run
+
+Standalone (starts the test world, robot_state_publisher, spawns the robot):
+
+```bash
+ros2 launch auv_description spawn_robot.launch.py \
+  start_gazebo:=true headless:=false
+```
+
+Headless validation:
+
+```bash
+ros2 launch auv_description spawn_robot.launch.py \
+  start_gazebo:=true headless:=true
+```
+
+With A2's bridge (the full bridge config is owned by Anggota 2):
+
+```bash
+ros2 launch auv_description spawn_robot.launch.py \
+  start_gazebo:=true \
+  bridge_config:=$(ros2 pkg prefix auv_gazebo)/share/auv_gazebo/config/ros_gz_bridge.yaml
+```
+
+Arguments: `start_gazebo`, `headless`, `world`, `bridge_config`,
+`use_sim_time`, `spawn_x/y/z`, `spawn_delay`.
+
+## What A2's world must provide
+
+The model itself cannot set world-level systems or the physics step. A2's
+`auv_gazebo` world must include:
+
+```xml
+<physics name="1ms" type="dart">
+  <max_step_size>0.001</max_step_size>
+</physics>
+<plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+  <render_engine>ogre2</render_engine>
+</plugin>
+<plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+<plugin filename="gz-sim-buoyancy-system" name="gz::sim::systems::Buoyancy">
+  <uniform_fluid_density>1025</uniform_fluid_density>
+  <enable>bluerov2_heavy::base_link</enable>
+</plugin>
+```
+
+`UserCommands` and `SceneBroadcaster` are also needed (spawn/GUI). The
+`<enable>` entry is important: it restricts buoyancy to the model's
+displacement collision, so world geometry does not become buoyant.
+
+## Sensors
+
+| Sensor | Frame (`gz_frame_id`) | Gazebo topic | ROS topic (A2 bridge) | Rate |
+| --- | --- | --- | --- | --- |
+| IMU | `imu_link` | `/bluerov2/imu` | `/imu/data` | 200 Hz |
+| DVL | `dvl_link` (TF) | `/bluerov2/dvl/velocity` | `/dvl/vel` | 10 Hz |
+| Depth | `depth_link` (TF) | `/bluerov2/depth/pressure` | `/depth` | 20 Hz |
+| Camera | `camera_link` | `/bluerov2/camera/image` | `/cam/rgb` | 30 Hz, 640x480, HFOV 90 deg |
+| Sonar | `sonar_link` | `/bluerov2/sonar` (points at `/bluerov2/sonar/points`) | `/sonar` | 15 Hz, 5x3 rays, 6 m |
+
+Sonar is a `gpu_lidar` with 5 azimuth x 3 elevation samples, matching the
+15-sector observation contract. Gazebo publishes the point cloud on
+`<topic>/points`, hence the `/bluerov2/sonar/points` topic used by A2's bridge.
+
+Sensor mount poses are Honu Robotics' BlueROV2 Heavy mounts converted to the
+CoM frame. The camera was moved 2.4 cm forward (x = 0.240 m) so the lens is
+outside the chassis mesh.
+
+## Actuation and physics
+
+- 8 thrusters, positions/directions exactly from
+  `contracts/hydrodynamics_params.yaml`; each link's +Z is its thrust
+  direction. `max_thrust_cmd = 40 N`, `min_thrust_cmd = -40 N`.
+- `base_link` at the CoM, mass 11.5 kg total, inertia `[0.16, 0.16, 0.28]`.
+- Buoyancy displacement box: `0.4571 x 0.5747 x 0.042711 m`, centred at
+  `z = +0.02 m`; `1025 kg/m^3 x 0.01122 m^3 = 11.5005 kg`.
+- Added mass is the SDF `<fluid_added_mass>` on `base_link`
+  `[5.5, 12.7, 14.57, 0.12, 0.12, 0.12]`; the Hydrodynamics plugin runs with
+  `<disable_added_mass>true</disable_added_mass>` because the plugin's
+  `<xDotU>` path is numerically unstable.
+- Linear/quadratic drag is in the Hydrodynamics plugin, negated per the
+  plugin's SDF convention.
+- `physics_step = 1 ms` is set by the world, not the model.
+
+## DVL and depth systems
+
+Gazebo has no DVL sensor that publishes `TwistWithCovariance`, and its
+`air_pressure` sensor models the atmosphere. The two systems in `src/` publish
+exactly what A2's bridge expects:
+
+- `auv::systems::DvlSensorSystem`: reads `base_link` world velocity, rotates it
+  into the body frame, publishes `gz.msgs.TwistWithCovariance` at 10 Hz with
+  Gaussian noise `sigma = 0.002 m/s`.
+- `auv::systems::DepthPressureSystem`: reads `base_link` pose plus
+  `z_offset = 0.067992 m`, publishes `gz.msgs.FluidPressure` at 20 Hz with
+  `p = 101325 + 1025 * 9.81 * depth` and `sigma = 50 Pa`.
+
+Both are model plugins; no world-level plugin is required for them.
+
+Known integration limitation: `gz.msgs.TwistWithCovariance` has no header, so
+the ROS `/dvl/vel` message arrives with an empty `frame_id` and a zero stamp.
+A2 can add `frame_id: dvl_link` to the bridge entry; for a valid stamp, A2/A3
+should decide between `override_timestamps_with_wall_time` or a small relay.
+
+## Validation performed (Jazzy + Gazebo Harmonic 8.15, WSL Ubuntu 24.04)
+
+- `colcon build --packages-select auv_description`: success.
+- `colcon test --packages-select auv_description`: 9 tests passed
+  (SDF/YAML/URDF/thruster geometry/buoyancy volume/mesh paths).
+- Headless world + spawn: all five sensor topics active; camera 640x480,
+  sonar 5x3 point cloud with pier returns at ~2.4 m.
+- Neutral buoyancy: `base_link` pose stayed at
+  `[0.000001, 0.000000, 0.011655]` m over the run.
+- Thruster response: +20 N on thrusters 5..8 produced
+  `DVL linear z = 0.97 m/s`.
+- A2 bridge: `/imu/data`, `/dvl/vel`, `/depth`, `/cam/rgb`, `/sonar`,
+  `/clock`, and all `/thrusters/cmd_*` appeared and carried data.
+
+Environment caveats:
+
+- The WSL machine runs the 1 ms simulation at roughly 0.45x real time with
+  software rendering, so wall-clock `ros2 topic hz` is below the configured
+  rates. The SDF rates match the contract; validate the achieved rates on the
+  RTX laptop.
+- Headless OGRE2 in WSL returns a uniform camera image even for Gazebo's
+  official `camera_sensor.sdf`; the camera topic, frame and intrinsics are
+  correct. Validate the image content on the RTX laptop.
+- The test world's seabed and pier are visual-only. DART's ODE collision
+  detector aborts on static collision pairs in this WSL build. A2's real world
+  should keep collisions and be tested on the target laptop; if the same ODE
+  assertion appears, use Bullet or DART's FCL collision detector.
+
+## Attribution
+
+Visual meshes: Honu Robotics, `bluerobotics_models`, branch `lyrical`,
+Apache License 2.0. See `meshes/licenses/LICENSE-HonuRobotics.txt`,
+`meshes/licenses/NOTICE-HonuRobotics.txt`, and `ATTRIBUTION.md`.
