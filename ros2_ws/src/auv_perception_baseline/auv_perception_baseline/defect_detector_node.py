@@ -10,7 +10,7 @@ Publishes:
 """
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 from auv_interfaces.msg import DefectDetection
 import cv2
@@ -20,6 +20,7 @@ from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2
 
@@ -31,14 +32,15 @@ VALID_DEFECT_TYPES = ('crack', 'corrosion', 'biofouling', 'none')
 class DetectorConfig:
     """Configuration thresholds for underwater defect detection."""
 
+    roi_margin_x: float = 0.22
+    roi_margin_y: float = 0.05
     enable_clahe: bool = True
-    clahe_clip_limit: float = 2.0
+    clahe_clip_limit: float = 3.0
     min_confidence: float = 0.35
-    crack_canny_low: int = 60
-    crack_canny_high: int = 160
-    crack_min_area_ratio: float = 0.004
-    corrosion_min_area_ratio: float = 0.015
-    biofouling_min_area_ratio: float = 0.02
+    crack_blackhat_threshold: int = 16
+    crack_min_area_ratio: float = 0.003
+    corrosion_min_area_ratio: float = 0.008
+    biofouling_min_area_ratio: float = 0.010
 
 
 @dataclass
@@ -67,7 +69,7 @@ def quat_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.ndarra
 def preprocess_underwater_image(
     bgr_image: np.ndarray,
     enable_clahe: bool = True,
-    clip_limit: float = 2.0,
+    clip_limit: float = 3.0,
 ) -> np.ndarray:
     """Enhance low-contrast turbid underwater images using LAB-space CLAHE."""
     if not enable_clahe or bgr_image.size == 0:
@@ -81,14 +83,19 @@ def preprocess_underwater_image(
     return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
 
 
-def _mask_centroid_norm(mask: np.ndarray) -> Tuple[float, float]:
-    """Return normalized centroid (cx, cy) in [-0.5, 0.5] relative to image center."""
+def _mask_centroid_norm(
+    mask: np.ndarray,
+    x_offset: int,
+    y_offset: int,
+    full_w: int,
+    full_h: int,
+) -> Tuple[float, float]:
+    """Return normalized centroid (cx, cy) in [-0.5, 0.5] relative to full image center."""
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return (0.0, 0.0)
-    h, w = mask.shape[:2]
-    cx = float(np.mean(xs)) / max(w, 1) - 0.5
-    cy = float(np.mean(ys)) / max(h, 1) - 0.5
+    cx = (float(np.mean(xs)) + x_offset) / max(full_w, 1) - 0.5
+    cy = (float(np.mean(ys)) + y_offset) / max(full_h, 1) - 0.5
     return (cx, cy)
 
 
@@ -96,60 +103,119 @@ def detect_surface_defect(
     bgr_image: np.ndarray,
     cfg: Optional[DetectorConfig] = None,
 ) -> DetectionResult:
-    """Detect concrete cracks, steel corrosion, or biofouling in a BGR frame."""
+    """Detect concrete cracks, steel corrosion, or biofouling in a BGR frame.
+
+    Color-based defects (corrosion, biofouling) are segmented in raw HSV inside the
+    inspection ROI so underwater concrete/seabed hues do not trigger false positives.
+    Dark linear concrete cracks are extracted via LAB-CLAHE + Black-Hat morphology
+    strictly on the structure interior (excluding water/seabed silhouettes and decals).
+    """
     if cfg is None:
         cfg = DetectorConfig()
 
     if bgr_image is None or bgr_image.size == 0:
         return DetectionResult(defect_type='none', confidence=0.0)
 
-    enhanced = preprocess_underwater_image(
-        bgr_image,
-        enable_clahe=cfg.enable_clahe,
-        clip_limit=cfg.clahe_clip_limit,
-    )
-    total_pixels = float(enhanced.shape[0] * enhanced.shape[1])
+    full_h, full_w = bgr_image.shape[:2]
+    if full_h <= 0 or full_w <= 0:
+        return DetectionResult(defect_type='none', confidence=0.0)
+
+    mx = float(np.clip(cfg.roi_margin_x, 0.0, 0.45))
+    my = float(np.clip(cfg.roi_margin_y, 0.0, 0.45))
+    x0, x1 = int(full_w * mx), int(full_w * (1.0 - mx))
+    y0, y1 = int(full_h * my), int(full_h * (1.0 - my))
+    roi = bgr_image[y0:y1, x0:x1]
+    total_pixels = float(roi.shape[0] * roi.shape[1])
     if total_pixels <= 0.0:
         return DetectionResult(defect_type='none', confidence=0.0)
 
-    hsv = cv2.cvtColor(enhanced, cv2.COLOR_BGR2HSV)
-    kernel = np.ones((5, 5), np.uint8)
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    k5 = np.ones((5, 5), np.uint8)
 
-    # 1. Corrosion: rust / orange-brown hues
-    corr_low = np.array([5, 70, 50], dtype=np.uint8)
-    corr_high = np.array([25, 255, 255], dtype=np.uint8)
-    corr_mask = cv2.inRange(hsv, corr_low, corr_high)
-    corr_mask = cv2.morphologyEx(corr_mask, cv2.MORPH_OPEN, kernel)
+    # 1. Corrosion: rust / orange-brown hues (calibrated to auv_gazebo steel_corrosion)
+    corr_mask = cv2.inRange(
+        hsv,
+        np.array([8, 100, 50], dtype=np.uint8),
+        np.array([28, 255, 255], dtype=np.uint8),
+    )
+    corr_mask = cv2.morphologyEx(corr_mask, cv2.MORPH_OPEN, k5)
     corr_ratio = float(cv2.countNonZero(corr_mask)) / total_pixels
 
-    # 2. Biofouling: green / moss / algae hues
-    bio_low = np.array([35, 50, 40], dtype=np.uint8)
-    bio_high = np.array([85, 255, 255], dtype=np.uint8)
-    bio_mask = cv2.inRange(hsv, bio_low, bio_high)
-    bio_mask = cv2.morphologyEx(bio_mask, cv2.MORPH_OPEN, kernel)
+    # 2. Biofouling: saturated green / algae hues (excludes dark teal concrete & low-sat seabed)
+    bio_mask = cv2.inRange(
+        hsv,
+        np.array([38, 110, 55], dtype=np.uint8),
+        np.array([74, 255, 255], dtype=np.uint8),
+    )
+    bio_mask = cv2.morphologyEx(bio_mask, cv2.MORPH_OPEN, k5)
     bio_ratio = float(cv2.countNonZero(bio_mask)) / total_pixels
 
-    # 3. Concrete cracks: dark linear edge structures
-    gray = cv2.cvtColor(enhanced, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    edges = cv2.Canny(blurred, cfg.crack_canny_low, cfg.crack_canny_high)
-    dark_mask = (blurred < 85).astype(np.uint8) * 255
-    crack_mask = cv2.bitwise_and(edges, cv2.dilate(dark_mask, kernel, iterations=1))
-    crack_mask = cv2.dilate(crack_mask, np.ones((3, 3), np.uint8), iterations=1)
+    # 3. Structure interior mask: exclude water/seabed silhouette borders and color decals
+    water_mask = cv2.inRange(
+        hsv,
+        np.array([88, 90, 80], dtype=np.uint8),
+        np.array([112, 190, 155], dtype=np.uint8),
+    )
+    seabed_mask = cv2.inRange(
+        hsv,
+        np.array([40, 15, 60], dtype=np.uint8),
+        np.array([75, 60, 120], dtype=np.uint8),
+    )
+    bg_exclude = cv2.dilate(
+        cv2.bitwise_or(water_mask, seabed_mask),
+        np.ones((17, 17), np.uint8),
+        iterations=1,
+    )
+    decal_exclude = cv2.dilate(
+        cv2.bitwise_or(corr_mask, bio_mask),
+        np.ones((11, 11), np.uint8),
+        iterations=1,
+    )
+    interior_mask = cv2.bitwise_not(cv2.bitwise_or(bg_exclude, decal_exclude))
+
+    # 4. Concrete cracks: LAB-CLAHE luminance + Black-Hat dark linear feature extraction
+    if cfg.enable_clahe:
+        lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
+        l_chan = cv2.split(lab)[0]
+        clahe = cv2.createCLAHE(clipLimit=float(cfg.clahe_clip_limit), tileGridSize=(8, 8))
+        lum = clahe.apply(l_chan)
+    else:
+        lum = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+
+    blurred = cv2.GaussianBlur(lum, (3, 3), 0)
+    bh_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    blackhat = cv2.morphologyEx(blurred, cv2.MORPH_BLACKHAT, bh_kernel)
+    _, crack_mask = cv2.threshold(
+        blackhat, int(cfg.crack_blackhat_threshold), 255, cv2.THRESH_BINARY
+    )
+    crack_mask = cv2.bitwise_and(crack_mask, interior_mask)
+    crack_mask = cv2.morphologyEx(crack_mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     crack_ratio = float(cv2.countNonZero(crack_mask)) / total_pixels
 
     candidates = []
     if corr_ratio >= cfg.corrosion_min_area_ratio:
-        conf = min(1.0, corr_ratio / max(cfg.corrosion_min_area_ratio * 4.0, 1e-6))
-        candidates.append(('corrosion', float(conf), _mask_centroid_norm(corr_mask)))
+        conf = min(1.0, corr_ratio / max(cfg.corrosion_min_area_ratio * 3.0, 1e-6))
+        candidates.append((
+            'corrosion',
+            float(conf),
+            _mask_centroid_norm(corr_mask, x0, y0, full_w, full_h),
+        ))
 
     if bio_ratio >= cfg.biofouling_min_area_ratio:
-        conf = min(1.0, bio_ratio / max(cfg.biofouling_min_area_ratio * 4.0, 1e-6))
-        candidates.append(('biofouling', float(conf), _mask_centroid_norm(bio_mask)))
+        conf = min(1.0, bio_ratio / max(cfg.biofouling_min_area_ratio * 3.0, 1e-6))
+        candidates.append((
+            'biofouling',
+            float(conf),
+            _mask_centroid_norm(bio_mask, x0, y0, full_w, full_h),
+        ))
 
     if crack_ratio >= cfg.crack_min_area_ratio:
-        conf = min(1.0, crack_ratio / max(cfg.crack_min_area_ratio * 4.0, 1e-6))
-        candidates.append(('crack', float(conf), _mask_centroid_norm(crack_mask)))
+        conf = min(1.0, crack_ratio / max(cfg.crack_min_area_ratio * 3.0, 1e-6))
+        candidates.append((
+            'crack',
+            float(conf),
+            _mask_centroid_norm(crack_mask, x0, y0, full_w, full_h),
+        ))
 
     if not candidates:
         return DetectionResult(defect_type='none', confidence=0.0)
@@ -197,7 +263,6 @@ def extract_standoff_from_points(
     if valid_ranges.size == 0:
         return float(default_distance)
 
-    # 10th percentile resists isolated outlier noise while tracking nearest surface
     return float(np.percentile(valid_ranges, 10))
 
 
@@ -205,12 +270,37 @@ def project_defect_to_odom(
     odom_pos: Tuple[float, float, float],
     odom_quat_xyzw: Tuple[float, float, float, float],
     standoff_distance: float,
+    sensor_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    centroid_norm: Tuple[float, float] = (0.0, 0.0),
+    camera_hfov_rad: float = 1.5708,
+    image_aspect: float = 4.0 / 3.0,
 ) -> Tuple[float, float, float]:
-    """Project forward surface point (+X * standoff_distance) from base_link into odom."""
+    """Project detected surface defect from base_link into odom frame.
+
+    Uses forward standoff distance plus optional sensor mounting offset and
+    normalized image centroid (cx right, cy down) mapped to ENU (+Y left, +Z up).
+    """
     rot = quat_to_rotation_matrix(*odom_quat_xyzw)
-    local_point = np.array([float(standoff_distance), 0.0, 0.0], dtype=np.float64)
+    d = float(standoff_distance)
+    cx, cy = float(centroid_norm[0]), float(centroid_norm[1])
+    half_w_at_d = d * float(np.tan(0.5 * camera_hfov_rad))
+    half_h_at_d = half_w_at_d / max(float(image_aspect), 1e-6)
+
+    # Image +cx is right (-Y in base_link FLU), +cy is down (-Z in base_link FLU)
+    local_point = np.array([
+        float(sensor_offset[0]) + d,
+        float(sensor_offset[1]) - 2.0 * cx * half_w_at_d,
+        float(sensor_offset[2]) - 2.0 * cy * half_h_at_d,
+    ], dtype=np.float64)
     world_point = np.asarray(odom_pos, dtype=np.float64) + rot @ local_point
     return (float(world_point[0]), float(world_point[1]), float(world_point[2]))
+
+
+def _to_vec3(values: Sequence[float]) -> Tuple[float, float, float]:
+    vals = [float(v) for v in values]
+    if len(vals) != 3:
+        raise ValueError(f'Expected 3 elements, got {len(vals)}')
+    return (vals[0], vals[1], vals[2])
 
 
 class DefectDetectorNode(Node):
@@ -225,33 +315,42 @@ class DefectDetectorNode(Node):
         self.declare_parameter('output_topic', '/inspect_surface')
         self.declare_parameter('output_frame_id', 'odom')
 
+        self.declare_parameter('camera_offset', [0.240000, 0.0, 0.115842])
+        self.declare_parameter('sonar_offset', [0.156437, 0.0, 0.195842])
+        self.declare_parameter('camera_hfov_rad', 1.5708)
+
         self.declare_parameter('sonar_min_range', 0.1)
         self.declare_parameter('sonar_max_range', 6.0)
         self.declare_parameter('sonar_front_fov_rad', 0.5236)
         self.declare_parameter('default_standoff_distance', 1.5)
 
+        self.declare_parameter('roi_margin_x', 0.22)
+        self.declare_parameter('roi_margin_y', 0.05)
         self.declare_parameter('enable_clahe', True)
-        self.declare_parameter('clahe_clip_limit', 2.0)
+        self.declare_parameter('clahe_clip_limit', 3.0)
         self.declare_parameter('min_confidence', 0.35)
         self.declare_parameter('publish_none', False)
-        self.declare_parameter('crack_canny_low', 60)
-        self.declare_parameter('crack_canny_high', 160)
-        self.declare_parameter('crack_min_area_ratio', 0.004)
-        self.declare_parameter('corrosion_min_area_ratio', 0.015)
-        self.declare_parameter('biofouling_min_area_ratio', 0.02)
+        self.declare_parameter('crack_blackhat_threshold', 16)
+        self.declare_parameter('crack_min_area_ratio', 0.003)
+        self.declare_parameter('corrosion_min_area_ratio', 0.008)
+        self.declare_parameter('biofouling_min_area_ratio', 0.010)
 
         self.cfg = DetectorConfig(
+            roi_margin_x=float(self.get_parameter('roi_margin_x').value),
+            roi_margin_y=float(self.get_parameter('roi_margin_y').value),
             enable_clahe=bool(self.get_parameter('enable_clahe').value),
             clahe_clip_limit=float(self.get_parameter('clahe_clip_limit').value),
             min_confidence=float(self.get_parameter('min_confidence').value),
-            crack_canny_low=int(self.get_parameter('crack_canny_low').value),
-            crack_canny_high=int(self.get_parameter('crack_canny_high').value),
+            crack_blackhat_threshold=int(self.get_parameter('crack_blackhat_threshold').value),
             crack_min_area_ratio=float(self.get_parameter('crack_min_area_ratio').value),
             corrosion_min_area_ratio=float(self.get_parameter('corrosion_min_area_ratio').value),
             biofouling_min_area_ratio=float(self.get_parameter('biofouling_min_area_ratio').value),
         )
         self.publish_none = bool(self.get_parameter('publish_none').value)
         self.output_frame_id = str(self.get_parameter('output_frame_id').value)
+        self.camera_offset = _to_vec3(self.get_parameter('camera_offset').value)
+        self.sonar_offset = _to_vec3(self.get_parameter('sonar_offset').value)
+        self.camera_hfov_rad = float(self.get_parameter('camera_hfov_rad').value)
         self.sonar_min_range = float(self.get_parameter('sonar_min_range').value)
         self.sonar_max_range = float(self.get_parameter('sonar_max_range').value)
         self.sonar_front_fov_rad = float(self.get_parameter('sonar_front_fov_rad').value)
@@ -266,8 +365,8 @@ class DefectDetectorNode(Node):
         odom_topic = str(self.get_parameter('odom_topic').value)
         out_topic = str(self.get_parameter('output_topic').value)
 
-        self.create_subscription(Image, cam_topic, self._on_image, 10)
-        self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, 10)
+        self.create_subscription(Image, cam_topic, self._on_image, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, qos_profile_sensor_data)
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
         self.defect_pub = self.create_publisher(DefectDetection, out_topic, 10)
 
@@ -283,13 +382,15 @@ class DefectDetectorNode(Node):
             raw_pts = point_cloud2.read_points_numpy(
                 msg, field_names=('x', 'y', 'z'), skip_nans=True
             )
-            self._latest_standoff = extract_standoff_from_points(
+            sonar_dist = extract_standoff_from_points(
                 raw_pts,
                 min_range=self.sonar_min_range,
                 max_range=self.sonar_max_range,
                 front_fov_rad=self.sonar_front_fov_rad,
-                default_distance=self.default_standoff,
+                default_distance=max(self.default_standoff - self.sonar_offset[0], 0.1),
             )
+            # Express standoff from base_link origin along +X
+            self._latest_standoff = float(sonar_dist + self.sonar_offset[0])
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /sonar PointCloud2: {exc}')
 
@@ -304,13 +405,21 @@ class DefectDetectorNode(Node):
         if result.defect_type == 'none' and not self.publish_none:
             return
 
+        h, w = bgr_frame.shape[:2]
+        aspect = float(w) / max(float(h), 1.0)
+        cam_dist = max(self._latest_standoff - self.camera_offset[0], 0.1)
+
         if self._latest_odom is not None:
             p = self._latest_odom.pose.pose.position
             q = self._latest_odom.pose.pose.orientation
             wx, wy, wz = project_defect_to_odom(
                 (p.x, p.y, p.z),
                 (q.x, q.y, q.z, q.w),
-                self._latest_standoff,
+                standoff_distance=cam_dist,
+                sensor_offset=self.camera_offset,
+                centroid_norm=result.centroid_norm,
+                camera_hfov_rad=self.camera_hfov_rad,
+                image_aspect=aspect,
             )
         else:
             wx, wy, wz = self._latest_standoff, 0.0, 0.0

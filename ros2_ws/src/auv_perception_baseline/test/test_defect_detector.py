@@ -1,4 +1,6 @@
-"""Unit tests for defect_detector_node core vision and geometry functions (PIC: Anggota 4)."""
+"""Unit and Gazebo-frame regression tests for defect_detector_node (PIC: Anggota 4)."""
+
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -11,6 +13,9 @@ from auv_perception_baseline.defect_detector_node import (
     extract_standoff_from_points,
     project_defect_to_odom,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+A2_RESULTS_DIR = REPO_ROOT / 'evaluation' / 'results' / 'anggota_2'
 
 
 def test_clean_surface_returns_none() -> None:
@@ -80,3 +85,58 @@ def test_project_defect_to_odom_with_yaw90() -> None:
     assert wx == pytest.approx(1.0, abs=1e-6)
     assert wy == pytest.approx(3.5, abs=1e-6)
     assert wz == pytest.approx(-3.0, abs=1e-6)
+
+
+def test_project_defect_with_sensor_offset_and_centroid() -> None:
+    q_id = (0.0, 0.0, 0.0, 1.0)
+    # Camera at +0.24x, +0.12z; standoff 1.0m; defect slightly right (+cx) and up (-cy)
+    wx, wy, wz = project_defect_to_odom(
+        odom_pos=(0.95, 0.0, -3.65),
+        odom_quat_xyzw=q_id,
+        standoff_distance=1.26,
+        sensor_offset=(0.24, 0.0, 0.12),
+        centroid_norm=(0.1, -0.1),
+        camera_hfov_rad=1.5708,
+    )
+    assert wx == pytest.approx(2.45, abs=1e-3)
+    assert wy < 0.0  # right in image is -Y in base_link FLU
+    assert wz > -3.65 + 0.12  # up in image is +Z in base_link FLU
+
+
+@pytest.mark.parametrize(
+    ('filename', 'expected_class'),
+    [
+        ('camera_frame_E1.png', 'crack'),
+        ('camera_pier_defects.png', 'biofouling'),
+        ('camera_steel_corrosion.png', 'corrosion'),
+    ],
+)
+def test_real_gazebo_camera_frames_classification(filename: str, expected_class: str) -> None:
+    img_path = A2_RESULTS_DIR / filename
+    if not img_path.exists():
+        pytest.skip(f'Gazebo sample image not present: {img_path}')
+
+    bgr = cv2.imread(str(img_path))
+    assert bgr is not None
+    cfg = DetectorConfig()
+    res = detect_surface_defect(bgr, cfg)
+    assert res.defect_type == expected_class
+    assert cfg.min_confidence <= res.confidence <= 1.0
+
+
+def test_real_gazebo_negative_regions_return_none() -> None:
+    pier_path = A2_RESULTS_DIR / 'camera_pier_defects.png'
+    steel_path = A2_RESULTS_DIR / 'camera_steel_corrosion.png'
+    if not (pier_path.exists() and steel_path.exists()):
+        pytest.skip('Gazebo sample images not present')
+
+    cfg = DetectorConfig()
+    pier_bgr = cv2.imread(str(pier_path))
+    steel_bgr = cv2.imread(str(steel_path))
+    assert pier_bgr is not None and steel_bgr is not None
+
+    clean_concrete = cv2.resize(pier_bgr[120:210, 340:415], (640, 480))
+    water_seabed = cv2.resize(steel_bgr[:, :250], (640, 480))
+
+    assert detect_surface_defect(clean_concrete, cfg).defect_type == 'none'
+    assert detect_surface_defect(water_seabed, cfg).defect_type == 'none'

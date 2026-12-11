@@ -8,13 +8,14 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description() -> LaunchDescription:
     pkg_share = get_package_share_directory('auv_perception_baseline')
     default_params = os.path.join(pkg_share, 'config', 'perception_baseline.yaml')
 
-    use_sim_time = LaunchConfiguration('use_sim_time')
+    use_sim_time = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
     params_file = LaunchConfiguration('params_file')
     enable_detector = LaunchConfiguration('enable_detector')
     enable_pid = LaunchConfiguration('enable_pid')

@@ -17,6 +17,7 @@ from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 
@@ -28,16 +29,16 @@ class PidApfConfig:
     """Parameters for 6-DOF body-frame PID and sonar APF obstacle avoidance."""
 
     kp: np.ndarray = field(
-        default_factory=lambda: np.array([25.0, 25.0, 30.0, 4.0, 4.0, 12.0], dtype=np.float64)
+        default_factory=lambda: np.array([36.0, 36.0, 42.0, 2.0, 2.0, 14.0], dtype=np.float64)
     )
     ki: np.ndarray = field(
-        default_factory=lambda: np.array([1.5, 1.5, 2.0, 0.0, 0.0, 0.5], dtype=np.float64)
+        default_factory=lambda: np.array([10.0, 10.0, 10.0, 0.0, 0.0, 2.0], dtype=np.float64)
     )
     kd: np.ndarray = field(
-        default_factory=lambda: np.array([12.0, 12.0, 15.0, 1.5, 1.5, 4.0], dtype=np.float64)
+        default_factory=lambda: np.array([22.0, 22.0, 25.0, 0.8, 0.8, 5.0], dtype=np.float64)
     )
     integral_limit: np.ndarray = field(
-        default_factory=lambda: np.array([10.0, 10.0, 10.0, 1.0, 1.0, 3.0], dtype=np.float64)
+        default_factory=lambda: np.array([3.0, 3.0, 3.0, 0.5, 0.5, 1.5], dtype=np.float64)
     )
     wrench_limits: np.ndarray = field(
         default_factory=lambda: np.array([80.0, 80.0, 100.0, 15.0, 15.0, 25.0], dtype=np.float64)
@@ -48,6 +49,9 @@ class PidApfConfig:
     apf_max_force: float = 40.0
     sonar_min_range: float = 0.1
     sonar_max_range: float = 6.0
+    sonar_offset: np.ndarray = field(
+        default_factory=lambda: np.array([0.0, 0.0, 0.0], dtype=np.float64)
+    )
 
 
 def compute_attitude_error_body(
@@ -58,7 +62,6 @@ def compute_attitude_error_body(
     cx, cy, cz, cw = current_quat_xyzw
     tx, ty, tz, tw = target_quat_xyzw
 
-    # q_err = q_current_conj * q_target
     c_norm = np.sqrt(cx * cx + cy * cy + cz * cz + cw * cw)
     t_norm = np.sqrt(tx * tx + ty * ty + tz * tz + tw * tw)
     if c_norm < 1e-12 or t_norm < 1e-12:
@@ -91,8 +94,9 @@ def compute_apf_repulsion(
     max_force: float = 40.0,
     min_range: float = 0.1,
     max_range: float = 6.0,
+    sonar_offset: Optional[Sequence[float]] = None,
 ) -> np.ndarray:
-    """Compute 3D repulsive force [fx, fy, fz] in body frame from sonar obstacle points."""
+    """Compute 3D repulsive force [fx, fy, fz] in base_link frame from sonar obstacle points."""
     if points is None or points.size == 0 or safe_distance <= min_range:
         return np.zeros(3, dtype=np.float64)
 
@@ -101,15 +105,25 @@ def compute_apf_repulsion(
     if pts.shape[0] == 0:
         return np.zeros(3, dtype=np.float64)
 
+    # Filter raw sonar readings in sonar_link range first
+    raw_dists = np.linalg.norm(pts, axis=1)
+    valid_raw = (raw_dists >= min_range) & (raw_dists <= max_range)
+    pts = pts[valid_raw]
+    if pts.shape[0] == 0:
+        return np.zeros(3, dtype=np.float64)
+
+    # Shift from sonar_link into base_link if mounting offset is provided
+    if sonar_offset is not None:
+        pts = pts + np.asarray(sonar_offset, dtype=np.float64).reshape(1, 3)
+
     dists = np.linalg.norm(pts, axis=1)
-    mask = (dists >= min_range) & (dists <= min(safe_distance, max_range))
+    mask = (dists >= min_range) & (dists <= safe_distance)
     if not np.any(mask):
         return np.zeros(3, dtype=np.float64)
 
     close_pts = pts[mask]
     close_dists = dists[mask]
 
-    # Khatib repulsive potential averaged over active points so cloud density does not blow up gain
     inv_d = 1.0 / close_dists
     inv_safe = 1.0 / safe_distance
     mags = repulsive_gain * (inv_d - inv_safe) * (inv_d * inv_d)
@@ -143,6 +157,7 @@ class PidApfController:
         target_quat_xyzw: Tuple[float, float, float, float],
         dt: float,
         sonar_points: Optional[np.ndarray] = None,
+        current_twist_body: Optional[Tuple[float, float, float, float, float, float]] = None,
     ) -> np.ndarray:
         """Compute clamped 6-DOF wrench [fx, fy, fz, tx, ty, tz] in base_link frame."""
         dt_safe = max(float(dt), 1e-4)
@@ -162,7 +177,15 @@ class PidApfController:
             self.cfg.integral_limit,
         )
 
-        if self._prev_error is None:
+        # Prefer EKF body-frame twist damping (derivative-on-measurement) to avoid
+        # waypoint-step derivative kick and sensor differentiation noise.
+        if current_twist_body is not None:
+            twist_arr = np.asarray(current_twist_body, dtype=np.float64)
+            if twist_arr.shape == (6,) and np.isfinite(twist_arr).all():
+                derivative = -twist_arr
+            else:
+                derivative = np.zeros(6, dtype=np.float64)
+        elif self._prev_error is None:
             derivative = np.zeros(6, dtype=np.float64)
         else:
             derivative = (error - self._prev_error) / dt_safe
@@ -182,15 +205,16 @@ class PidApfController:
                 max_force=self.cfg.apf_max_force,
                 min_range=self.cfg.sonar_min_range,
                 max_range=self.cfg.sonar_max_range,
+                sonar_offset=self.cfg.sonar_offset,
             )
 
         return np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
 
 
-def _to_vec6(values: Sequence[float]) -> np.ndarray:
+def _to_vec(values: Sequence[float], expected_len: int) -> np.ndarray:
     arr = np.asarray(list(values), dtype=np.float64)
-    if arr.shape != (6,):
-        raise ValueError(f'Expected 6 elements, got {arr.shape}')
+    if arr.shape != (expected_len,):
+        raise ValueError(f'Expected {expected_len} elements, got {arr.shape}')
     return arr
 
 
@@ -208,10 +232,10 @@ class BaselinePidNode(Node):
         self.declare_parameter('control_rate_hz', 50.0)
         self.declare_parameter('sensor_timeout_sec', 0.5)
 
-        self.declare_parameter('pid.kp', [25.0, 25.0, 30.0, 4.0, 4.0, 12.0])
-        self.declare_parameter('pid.ki', [1.5, 1.5, 2.0, 0.0, 0.0, 0.5])
-        self.declare_parameter('pid.kd', [12.0, 12.0, 15.0, 1.5, 1.5, 4.0])
-        self.declare_parameter('pid.integral_limit', [10.0, 10.0, 10.0, 1.0, 1.0, 3.0])
+        self.declare_parameter('pid.kp', [36.0, 36.0, 42.0, 2.0, 2.0, 14.0])
+        self.declare_parameter('pid.ki', [10.0, 10.0, 10.0, 0.0, 0.0, 2.0])
+        self.declare_parameter('pid.kd', [22.0, 22.0, 25.0, 0.8, 0.8, 5.0])
+        self.declare_parameter('pid.integral_limit', [3.0, 3.0, 3.0, 0.5, 0.5, 1.5])
 
         self.declare_parameter('wrench_limits.fx_max', 80.0)
         self.declare_parameter('wrench_limits.fy_max', 80.0)
@@ -226,12 +250,13 @@ class BaselinePidNode(Node):
         self.declare_parameter('apf.max_repulsive_force', 40.0)
         self.declare_parameter('apf.sonar_min_range', 0.1)
         self.declare_parameter('apf.sonar_max_range', 6.0)
+        self.declare_parameter('apf.sonar_offset', [0.156437, 0.0, 0.195842])
 
         cfg = PidApfConfig(
-            kp=_to_vec6(self.get_parameter('pid.kp').value),
-            ki=_to_vec6(self.get_parameter('pid.ki').value),
-            kd=_to_vec6(self.get_parameter('pid.kd').value),
-            integral_limit=_to_vec6(self.get_parameter('pid.integral_limit').value),
+            kp=_to_vec(self.get_parameter('pid.kp').value, 6),
+            ki=_to_vec(self.get_parameter('pid.ki').value, 6),
+            kd=_to_vec(self.get_parameter('pid.kd').value, 6),
+            integral_limit=_to_vec(self.get_parameter('pid.integral_limit').value, 6),
             wrench_limits=np.array([
                 float(self.get_parameter('wrench_limits.fx_max').value),
                 float(self.get_parameter('wrench_limits.fy_max').value),
@@ -246,6 +271,7 @@ class BaselinePidNode(Node):
             apf_max_force=float(self.get_parameter('apf.max_repulsive_force').value),
             sonar_min_range=float(self.get_parameter('apf.sonar_min_range').value),
             sonar_max_range=float(self.get_parameter('apf.sonar_max_range').value),
+            sonar_offset=_to_vec(self.get_parameter('apf.sonar_offset').value, 3),
         )
 
         self.controller = PidApfController(cfg)
@@ -259,6 +285,7 @@ class BaselinePidNode(Node):
         self._latest_sonar_pts: Optional[np.ndarray] = None
         self._last_odom_time_ns: Optional[int] = None
         self._last_target_time_ns: Optional[int] = None
+        self._last_tick_ns: Optional[int] = None
 
         odom_topic = str(self.get_parameter('odom_topic').value)
         sonar_topic = str(self.get_parameter('sonar_topic').value)
@@ -266,7 +293,7 @@ class BaselinePidNode(Node):
         cmd_topic = str(self.get_parameter('cmd_wrench_topic').value)
 
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
-        self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, 10)
+        self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, qos_profile_sensor_data)
         self.create_subscription(PoseStamped, target_topic, self._on_target, 10)
         self.wrench_pub = self.create_publisher(WrenchStamped, cmd_topic, 10)
 
@@ -302,6 +329,16 @@ class BaselinePidNode(Node):
         now_ns = now.nanoseconds
         now_msg = now.to_msg()
 
+        # Guard against Gazebo simulation reset / clock rewind
+        if self._last_tick_ns is not None and now_ns < self._last_tick_ns:
+            self._latest_odom = None
+            self._latest_target = None
+            self._latest_sonar_pts = None
+            self._last_odom_time_ns = None
+            self._last_target_time_ns = None
+            self.controller.reset()
+        self._last_tick_ns = now_ns
+
         if self._latest_odom is None or self._latest_target is None:
             self.controller.reset()
             self._publish_zero_wrench(now_msg)
@@ -320,6 +357,8 @@ class BaselinePidNode(Node):
 
         cp = self._latest_odom.pose.pose.position
         cq = self._latest_odom.pose.pose.orientation
+        cv_lin = self._latest_odom.twist.twist.linear
+        cv_ang = self._latest_odom.twist.twist.angular
         tp = self._latest_target.pose.position
         tq = self._latest_target.pose.orientation
 
@@ -330,6 +369,10 @@ class BaselinePidNode(Node):
             target_quat_xyzw=(tq.x, tq.y, tq.z, tq.w),
             dt=self.control_dt,
             sonar_points=self._latest_sonar_pts,
+            current_twist_body=(
+                cv_lin.x, cv_lin.y, cv_lin.z,
+                cv_ang.x, cv_ang.y, cv_ang.z,
+            ),
         )
 
         out = WrenchStamped()
