@@ -28,7 +28,8 @@ flowchart LR
 | --- | --- |
 | `worlds/submerged_pier.sdf` | World ENU, physics 1 ms, sistem sensor, seabed, struktur, lampu |
 | `models/submerged_pier/`, `models/steel_pile/` | Pier, footing, pipa baja, collision geometry, material |
-| `models/concrete_cracks/`, `models/steel_corrosion/`, `models/marine_biofouling/` | Decal visual tiga kelas defect; mesh procedural disimpan lokal dan SDF memakai primitive decal berwarna agar terlihat pada kamera OGRE2 |
+| `models/concrete_cracks/` | Tiga patch foto SDNET2018 ber-UV pada permukaan silinder, masing-masing 60×60 mm dan berwarna bawah air |
+| `models/steel_corrosion/`, `models/marine_biofouling/` | Mesh dan decal procedural untuk dua kelas defect selain retak |
 | `config/scenarios.json` | Parameter current E1–E4 |
 | `config/defect_ground_truth.json` | ID, kelas, koordinat, orientasi, ukuran, objek, dan asset defect |
 | `config/ros_gz_bridge.yaml` | Topic bridge sensor, current, dan delapan thruster |
@@ -40,7 +41,8 @@ flowchart LR
 | `scripts/measure_sensor_rates.py` | Mengukur rate dari header timestamp simulasi; opsional menyimpan frame RGB PNG |
 | `scripts/thruster_surge_probe.py` | Probe T1–T4 seimbang yang selalu mengirim nol setelah pulse |
 | `scripts/thruster_channel_probe.py` | Pulse T1–T8 satu per satu dan merekam ringkasan respons DVL |
-| `scripts/generate_defect_meshes.py`, `generate_defect_textures.py` | Generator aset procedural lokal |
+| `scripts/generate_defect_meshes.py`, `generate_defect_textures.py` | Generator geometri defect dan tekstur material lokal |
+| `scripts/generate_sdnet_underwater_textures.py` | Mengubah foto retak SDNET2018 menjadi tekstur cyan dengan haze, red-channel absorption, blur ringan, lampu ROV, dan partikel halus |
 | `test/test_environment_contract.py` | Tes kontrak file, bridge, asset, konfigurasi, dan reproducibility |
 
 ## Koordinat dan layout
@@ -57,11 +59,20 @@ REP-103/ENU digunakan: `+X` ke depan, `+Y` ke kiri, `+Z` ke atas, permukaan air 
 
 `spawn_x`, `spawn_y`, `spawn_z`, dan `spawn_yaw` dapat diubah pada launch. Decal tidak mempunyai collision; shaft, footing, pipe, dan seabed mempunyai collision geometry. Buoyancy dibatasi ke displacement volume `bluerov2_heavy::base_link`, sehingga struktur statis tidak ikut mendapat gaya apung.
 
-Pencahayaan teal dan sedikit partikel memberi kesan air keruh. Ini bukan scattering optik, plume sedimen dinamis, gelombang, atau CFD. Cacat merupakan aset procedural lokal, tanpa aset pihak ketiga baru.
+Pencahayaan teal dan sedikit partikel memberi kesan air keruh. Ini bukan scattering optik, plume sedimen dinamis, gelombang, atau CFD. Tekstur crack memakai foto SDNET2018 yang diberi augmentasi lokal; corrosion dan biofouling tetap aset procedural lokal.
 
 ## Defect dan ground truth
 
-Tiga kelas yang disediakan: `crack`, `corrosion`, dan `biofouling`. Retak berupa segmen bercabang gelap; korosi berupa patch oranye pada pipa; biofouling berupa patch hijau pada beton. Frame aktual kamera pada folder evidence menunjukkan retak dan biofouling pada sisi inspeksi beton serta korosi saat kamera menghadap pipa baja.
+Tiga kelas yang disediakan: `crack`, `corrosion`, dan `biofouling`. Retak sekarang memakai tiga foto cracked bridge-deck SDNET2018, dipetakan ke panel mesh melengkung pada silinder beton. Citra sumbernya berupa subimage `60×60 mm`; panel simulasi diperbesar `5×` menjadi `30×30 cm` supaya crack tetap terbaca oleh kamera 640×480 dari jarak inspeksi 1.5 m. Varian air mengubah warna dan kejernihan, tetapi mempertahankan pola crack pada foto sumber. Ground truth mencatat ID file sumber, faktor skala, dan tekstur hasil untuk setiap crack. Korosi masih berupa patch oranye dan biofouling patch hijau.
+
+Untuk membangun ulang tekstur dan patch dari sampel sumber yang tersimpan:
+
+```bash
+cd ros2_ws
+source /opt/ros/jazzy/setup.bash
+python3 src/auv_gazebo/scripts/generate_sdnet_underwater_textures.py
+python3 src/auv_gazebo/scripts/generate_defect_meshes.py
+```
 
 File `config/defect_ground_truth.json` memuat ID dan posisi masing-masing cacat, ukuran visual, sudut, objek induk, dan path asset. Daftar `negative_samples` berisi lokasi permukaan bersih untuk benchmark. Pengukuran detector, precision/recall, dan pengumpulan dataset menjadi bagian A4/A8.
 
@@ -177,7 +188,7 @@ ros2 bag record -o evaluation_run /clock /odom/filtered /dvl/vel /depth /cam/rgb
 
 - Current adalah gangguan deterministik berarah, bukan CFD/turbulensi atau gelombang.
 - Air keruh hanya diwakili warna, pencahayaan, dan partikel visual; belum ada scattering optik atau plume sedimen.
-- Defect procedural memiliki bentuk bergaya polygonal/patch agar terdeteksi kamera; ini bukan foto permukaan atau dataset berlabel hasil detektor.
+- Crack adalah foto dataset yang diberi augmentasi visual bawah air. Ukuran panel diperbesar 5× untuk kamera simulasi, jadi skala fisiknya tidak langsung sama dengan subimage sumber. Korosi dan biofouling masih berupa patch procedural. SDNET2018 menyediakan label kelas per patch, bukan pixel mask; tekstur simulasi ini bukan anotasi segmentation ground-truth.
 - Uji kontrol bebas bergerak dari `x=0.95 m` ke `x=2.20 m` saat T1–T4 diberi 2 N selama 6 s; probe kontak dengan perintah sama di `x=2.30 m` tertahan dekat pier. Lintasan orbit penuh dan tabrakan dari pendekatan kontinu belum diuji dengan controller.
 - Tiap channel T1–T8 sudah dipulse sendiri dan respons DVL terekam. Ini pemeriksaan fungsional dasar, bukan identifikasi penuh TAM, kalibrasi gaya, atau validasi kontrol yaw/roll/pitch.
 - GUI berjalan di WSLg, tetapi penghentian GUI lewat Ctrl+C pada sesi ini perlu eskalasi sinyal; headless berhenti bersih.
@@ -186,4 +197,6 @@ ros2 bag record -o evaluation_run /clock /odom/filtered /dvl/vel /depth /cam/rgb
 
 ## Atribusi aset
 
-Aset lingkungan dan decal dibuat lokal oleh script package. Model visual BlueROV2 dimiliki `auv_description`; ikuti atribusi di package A1.
+Foto crack berasal dari SDNET2018 (Maguire, Dorafshan & Thomas, Utah State University, 2018), dataset CC BY 4.0. Tiga file yang disimpan adalah `7003-16.jpg`, `7006-134.jpg`, dan `7009-238.jpg` dari subkelas bridge-deck/cracked; source JPG tetap disertakan di `models/concrete_cracks/materials/`, sedangkan PNG adalah hasil augmentasi lokal. Data diambil dari [repositori sampel SDNET2018](https://github.com/tomardivyanshu26/Crack-Detection-Dataset) yang mengidentifikasi sumber dan sitasi dataset. Sitasi: Maguire, M., Dorafshan, S., & Thomas, R. J. (2018), [SDNET2018: A concrete crack image dataset for machine learning applications](https://digitalcommons.usu.edu/all_datasets/48/), DOI `10.15142/T3TD19`.
+
+Aset beton umum, corrosion, dan biofouling dibuat lokal oleh script package. Model visual BlueROV2 dimiliki `auv_description`; ikuti atribusi di package A1.

@@ -12,3 +12,10 @@ Finished <<< auv_gazebo [3.27s]
 
 Summary: 1 package finished [4.02s]
 Summary: 12 tests, 0 errors, 0 failures, 0 skipped
+
+Revalidation after SDNET2018 texture revision (2026-12-11):
+Command: source /opt/ros/jazzy/setup.bash; python3 src/auv_gazebo/scripts/generate_sdnet_underwater_textures.py; colcon build --packages-up-to auv_gazebo; source install/setup.bash; colcon test --packages-select auv_gazebo
+Texture generator: completed successfully.
+Build: auv_description and auv_gazebo finished successfully.
+Auv_gazebo automated tests: 12 tests, 0 errors, 0 failures, 0 skipped.
+SDF checks: concrete_cracks and submerged_pier models reported Valid.
