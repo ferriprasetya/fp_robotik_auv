@@ -1,5 +1,10 @@
 """Optical & Acoustic Defect Detector Node (PIC: Anggota 4).
 
+Supports two CPU-only inference backends configurable via YAML:
+  - "cnn" (default): Lightweight Depthwise-Separable CNN exported to models/defect_cnn.onnx
+    and executed via OpenCV cv2.dnn.readNetFromONNX() (no PyTorch runtime dependency).
+  - "opencv": Classical HSV + LAB-CLAHE Black-Hat detector (automatic fallback if ONNX missing).
+
 Subscribes:
   - /cam/rgb (sensor_msgs/Image)
   - /sonar (sensor_msgs/PointCloud2)
@@ -10,8 +15,10 @@ Publishes:
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
+from ament_index_python.packages import get_package_share_directory
 from auv_interfaces.msg import DefectDetection
 import cv2
 from cv_bridge import CvBridge, CvBridgeError
@@ -83,6 +90,20 @@ def preprocess_underwater_image(
     return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
 
 
+def _crop_inspection_roi(
+    bgr_image: np.ndarray,
+    roi_margin_x: float,
+    roi_margin_y: float,
+) -> Tuple[np.ndarray, int, int, int, int]:
+    """Return (roi_bgr, x0, y0, full_w, full_h)."""
+    full_h, full_w = bgr_image.shape[:2]
+    mx = float(np.clip(roi_margin_x, 0.0, 0.45))
+    my = float(np.clip(roi_margin_y, 0.0, 0.45))
+    x0, x1 = int(full_w * mx), int(full_w * (1.0 - mx))
+    y0, y1 = int(full_h * my), int(full_h * (1.0 - my))
+    return bgr_image[y0:y1, x0:x1], x0, y0, full_w, full_h
+
+
 def _mask_centroid_norm(
     mask: np.ndarray,
     x_offset: int,
@@ -99,32 +120,133 @@ def _mask_centroid_norm(
     return (cx, cy)
 
 
+def _estimate_class_centroid_norm(
+    roi_bgr: np.ndarray,
+    defect_type: str,
+    x0: int,
+    y0: int,
+    full_w: int,
+    full_h: int,
+    cfg: DetectorConfig,
+) -> Tuple[float, float]:
+    """Estimate normalized 2D defect centroid inside ROI for 3D projection."""
+    hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
+    k5 = np.ones((5, 5), np.uint8)
+
+    if defect_type == 'corrosion':
+        mask = cv2.inRange(
+            hsv,
+            np.array([8, 100, 50], dtype=np.uint8),
+            np.array([28, 255, 255], dtype=np.uint8),
+        )
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k5)
+        return _mask_centroid_norm(mask, x0, y0, full_w, full_h)
+
+    if defect_type == 'biofouling':
+        mask = cv2.inRange(
+            hsv,
+            np.array([38, 110, 55], dtype=np.uint8),
+            np.array([74, 255, 255], dtype=np.uint8),
+        )
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k5)
+        return _mask_centroid_norm(mask, x0, y0, full_w, full_h)
+
+    if defect_type == 'crack':
+        # SDNET underwater crack patch has slightly bluer-teal hue (H in [92..106], V < 90)
+        # and/or dark Black-Hat ridges inside the structure interior.
+        sdnet_mask = cv2.inRange(
+            hsv,
+            np.array([92, 85, 35], dtype=np.uint8),
+            np.array([108, 190, 88], dtype=np.uint8),
+        )
+        sdnet_mask = cv2.morphologyEx(sdnet_mask, cv2.MORPH_OPEN, k5)
+        if cv2.countNonZero(sdnet_mask) >= 50:
+            return _mask_centroid_norm(sdnet_mask, x0, y0, full_w, full_h)
+
+        lab = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2LAB)
+        lum = cv2.createCLAHE(
+            clipLimit=float(cfg.clahe_clip_limit), tileGridSize=(8, 8)
+        ).apply(cv2.split(lab)[0])
+        bh = cv2.morphologyEx(
+            cv2.GaussianBlur(lum, (3, 3), 0),
+            cv2.MORPH_BLACKHAT,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)),
+        )
+        _, mask = cv2.threshold(bh, int(cfg.crack_blackhat_threshold), 255, cv2.THRESH_BINARY)
+        return _mask_centroid_norm(mask, x0, y0, full_w, full_h)
+
+    return (0.0, 0.0)
+
+
+class OnnxDefectClassifier:
+    """CPU-only lightweight CNN classifier powered by OpenCV cv2.dnn.readNetFromONNX."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        input_size: int = 128,
+        cfg: Optional[DetectorConfig] = None,
+    ) -> None:
+        self.model_path = Path(model_path)
+        if not self.model_path.exists():
+            raise FileNotFoundError(f'ONNX model not found: {self.model_path}')
+        self.input_size = int(input_size)
+        self.cfg = cfg or DetectorConfig()
+        self.net = cv2.dnn.readNetFromONNX(str(self.model_path))
+
+    def predict(self, bgr_image: np.ndarray) -> DetectionResult:
+        """Run lightweight CNN classification on a BGR frame."""
+        if bgr_image is None or bgr_image.size == 0:
+            return DetectionResult(defect_type='none', confidence=0.0)
+
+        roi, x0, y0, full_w, full_h = _crop_inspection_roi(
+            bgr_image, self.cfg.roi_margin_x, self.cfg.roi_margin_y
+        )
+        if roi.size == 0:
+            return DetectionResult(defect_type='none', confidence=0.0)
+
+        resized = cv2.resize(
+            roi, (self.input_size, self.input_size), interpolation=cv2.INTER_AREA
+        )
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        blob = rgb.transpose(2, 0, 1).astype(np.float32)[np.newaxis, ...] / 255.0
+
+        self.net.setInput(blob)
+        logits = self.net.forward().reshape(-1).astype(np.float64)
+        shifted = logits - float(np.max(logits))
+        probs = np.exp(shifted) / float(np.sum(np.exp(shifted)))
+
+        best_idx = int(np.argmax(probs))
+        best_type = VALID_DEFECT_TYPES[best_idx]
+        best_conf = float(np.clip(probs[best_idx], 0.0, 1.0))
+
+        if best_type == 'none' or best_conf < self.cfg.min_confidence:
+            return DetectionResult(defect_type='none', confidence=best_conf)
+
+        centroid = _estimate_class_centroid_norm(
+            roi, best_type, x0, y0, full_w, full_h, self.cfg
+        )
+        return DetectionResult(
+            defect_type=best_type,
+            confidence=best_conf,
+            centroid_norm=centroid,
+        )
+
+
 def detect_surface_defect(
     bgr_image: np.ndarray,
     cfg: Optional[DetectorConfig] = None,
 ) -> DetectionResult:
-    """Detect concrete cracks, steel corrosion, or biofouling in a BGR frame.
-
-    Color-based defects (corrosion, biofouling) are segmented in raw HSV inside the
-    inspection ROI so underwater concrete/seabed hues do not trigger false positives.
-    Dark linear concrete cracks are extracted via LAB-CLAHE + Black-Hat morphology
-    strictly on the structure interior (excluding water/seabed silhouettes and decals).
-    """
+    """Classical OpenCV fallback detector for concrete cracks, corrosion, or biofouling."""
     if cfg is None:
         cfg = DetectorConfig()
 
     if bgr_image is None or bgr_image.size == 0:
         return DetectionResult(defect_type='none', confidence=0.0)
 
-    full_h, full_w = bgr_image.shape[:2]
-    if full_h <= 0 or full_w <= 0:
-        return DetectionResult(defect_type='none', confidence=0.0)
-
-    mx = float(np.clip(cfg.roi_margin_x, 0.0, 0.45))
-    my = float(np.clip(cfg.roi_margin_y, 0.0, 0.45))
-    x0, x1 = int(full_w * mx), int(full_w * (1.0 - mx))
-    y0, y1 = int(full_h * my), int(full_h * (1.0 - my))
-    roi = bgr_image[y0:y1, x0:x1]
+    roi, x0, y0, full_w, full_h = _crop_inspection_roi(
+        bgr_image, cfg.roi_margin_x, cfg.roi_margin_y
+    )
     total_pixels = float(roi.shape[0] * roi.shape[1])
     if total_pixels <= 0.0:
         return DetectionResult(defect_type='none', confidence=0.0)
@@ -132,7 +254,6 @@ def detect_surface_defect(
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
     k5 = np.ones((5, 5), np.uint8)
 
-    # 1. Corrosion: rust / orange-brown hues (calibrated to auv_gazebo steel_corrosion)
     corr_mask = cv2.inRange(
         hsv,
         np.array([8, 100, 50], dtype=np.uint8),
@@ -141,7 +262,6 @@ def detect_surface_defect(
     corr_mask = cv2.morphologyEx(corr_mask, cv2.MORPH_OPEN, k5)
     corr_ratio = float(cv2.countNonZero(corr_mask)) / total_pixels
 
-    # 2. Biofouling: saturated green / algae hues (excludes dark teal concrete & low-sat seabed)
     bio_mask = cv2.inRange(
         hsv,
         np.array([38, 110, 55], dtype=np.uint8),
@@ -150,7 +270,6 @@ def detect_surface_defect(
     bio_mask = cv2.morphologyEx(bio_mask, cv2.MORPH_OPEN, k5)
     bio_ratio = float(cv2.countNonZero(bio_mask)) / total_pixels
 
-    # 3. Structure interior mask: exclude water/seabed silhouette borders and color decals
     water_mask = cv2.inRange(
         hsv,
         np.array([88, 90, 80], dtype=np.uint8),
@@ -173,7 +292,6 @@ def detect_surface_defect(
     )
     interior_mask = cv2.bitwise_not(cv2.bitwise_or(bg_exclude, decal_exclude))
 
-    # 4. Concrete cracks: LAB-CLAHE luminance + Black-Hat dark linear feature extraction
     if cfg.enable_clahe:
         lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
         l_chan = cv2.split(lab)[0]
@@ -275,18 +393,13 @@ def project_defect_to_odom(
     camera_hfov_rad: float = 1.5708,
     image_aspect: float = 4.0 / 3.0,
 ) -> Tuple[float, float, float]:
-    """Project detected surface defect from base_link into odom frame.
-
-    Uses forward standoff distance plus optional sensor mounting offset and
-    normalized image centroid (cx right, cy down) mapped to ENU (+Y left, +Z up).
-    """
+    """Project detected surface defect from base_link into odom frame."""
     rot = quat_to_rotation_matrix(*odom_quat_xyzw)
     d = float(standoff_distance)
     cx, cy = float(centroid_norm[0]), float(centroid_norm[1])
     half_w_at_d = d * float(np.tan(0.5 * camera_hfov_rad))
     half_h_at_d = half_w_at_d / max(float(image_aspect), 1e-6)
 
-    # Image +cx is right (-Y in base_link FLU), +cy is down (-Z in base_link FLU)
     local_point = np.array([
         float(sensor_offset[0]) + d,
         float(sensor_offset[1]) - 2.0 * cx * half_w_at_d,
@@ -301,6 +414,22 @@ def _to_vec3(values: Sequence[float]) -> Tuple[float, float, float]:
     if len(vals) != 3:
         raise ValueError(f'Expected 3 elements, got {len(vals)}')
     return (vals[0], vals[1], vals[2])
+
+
+def resolve_default_onnx_path() -> Optional[Path]:
+    """Resolve installed or source-tree models/defect_cnn.onnx path if available."""
+    try:
+        pkg_share = Path(get_package_share_directory('auv_perception_baseline'))
+        installed = pkg_share / 'models' / 'defect_cnn.onnx'
+        if installed.exists():
+            return installed
+    except Exception:  # noqa: BLE001
+        pass
+
+    local_src = Path(__file__).resolve().parents[1] / 'models' / 'defect_cnn.onnx'
+    if local_src.exists():
+        return local_src
+    return None
 
 
 class DefectDetectorNode(Node):
@@ -324,11 +453,15 @@ class DefectDetectorNode(Node):
         self.declare_parameter('sonar_front_fov_rad', 0.5236)
         self.declare_parameter('default_standoff_distance', 1.5)
 
+        self.declare_parameter('detector_backend', 'cnn')
+        self.declare_parameter('cnn_model_path', '')
+        self.declare_parameter('cnn_input_size', 128)
+
         self.declare_parameter('roi_margin_x', 0.22)
         self.declare_parameter('roi_margin_y', 0.05)
         self.declare_parameter('enable_clahe', True)
         self.declare_parameter('clahe_clip_limit', 3.0)
-        self.declare_parameter('min_confidence', 0.35)
+        self.declare_parameter('min_confidence', 0.50)
         self.declare_parameter('publish_none', False)
         self.declare_parameter('crack_blackhat_threshold', 16)
         self.declare_parameter('crack_min_area_ratio', 0.003)
@@ -356,6 +489,28 @@ class DefectDetectorNode(Node):
         self.sonar_front_fov_rad = float(self.get_parameter('sonar_front_fov_rad').value)
         self.default_standoff = float(self.get_parameter('default_standoff_distance').value)
 
+        requested_backend = str(self.get_parameter('detector_backend').value).lower()
+        cnn_model_param = str(self.get_parameter('cnn_model_path').value).strip()
+        cnn_input_size = int(self.get_parameter('cnn_input_size').value)
+
+        self.cnn_classifier: Optional[OnnxDefectClassifier] = None
+        if requested_backend == 'cnn':
+            model_path = Path(cnn_model_param) if cnn_model_param else resolve_default_onnx_path()
+            if model_path is not None and model_path.exists():
+                self.cnn_classifier = OnnxDefectClassifier(
+                    model_path=model_path,
+                    input_size=cnn_input_size,
+                    cfg=self.cfg,
+                )
+                self.active_backend = f'cnn ({model_path.name})'
+            else:
+                self.get_logger().warn(
+                    f'ONNX model not found ({model_path}); falling back to classical OpenCV backend.'
+                )
+                self.active_backend = 'opencv (fallback)'
+        else:
+            self.active_backend = 'opencv'
+
         self.bridge = CvBridge()
         self._latest_standoff: float = self.default_standoff
         self._latest_odom: Optional[Odometry] = None
@@ -371,7 +526,8 @@ class DefectDetectorNode(Node):
         self.defect_pub = self.create_publisher(DefectDetection, out_topic, 10)
 
         self.get_logger().info(
-            f'defect_detector_node ready (cam={cam_topic}, sonar={sonar_topic}, out={out_topic})'
+            f'defect_detector_node ready (backend={self.active_backend}, '
+            f'cam={cam_topic}, sonar={sonar_topic}, out={out_topic})'
         )
 
     def _on_odom(self, msg: Odometry) -> None:
@@ -389,7 +545,6 @@ class DefectDetectorNode(Node):
                 front_fov_rad=self.sonar_front_fov_rad,
                 default_distance=max(self.default_standoff - self.sonar_offset[0], 0.1),
             )
-            # Express standoff from base_link origin along +X
             self._latest_standoff = float(sonar_dist + self.sonar_offset[0])
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /sonar PointCloud2: {exc}')
@@ -401,7 +556,11 @@ class DefectDetectorNode(Node):
             self.get_logger().warn(f'CvBridge error on /cam/rgb: {exc}')
             return
 
-        result = detect_surface_defect(bgr_frame, self.cfg)
+        if self.cnn_classifier is not None:
+            result = self.cnn_classifier.predict(bgr_frame)
+        else:
+            result = detect_surface_defect(bgr_frame, self.cfg)
+
         if result.defect_type == 'none' and not self.publish_none:
             return
 
