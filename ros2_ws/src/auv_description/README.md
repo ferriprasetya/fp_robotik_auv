@@ -58,7 +58,9 @@ ros2 launch auv_description spawn_robot.launch.py \
 ```
 
 Arguments: `start_gazebo`, `headless`, `world`, `bridge_config`,
-`use_sim_time`, `spawn_x/y/z`, `spawn_delay`.
+`use_sim_time`, `spawn_x/y/z`, `spawn_yaw`, `spawn_delay`, `bridge_delay`.
+The bridge starts `bridge_delay` seconds after the spawn timer, so Gazebo has
+already created the model's sensor topics when `ros_gz_bridge` subscribes.
 
 ## What A2's world must provide
 
@@ -132,10 +134,10 @@ exactly what A2's bridge expects:
 
 Both are model plugins; no world-level plugin is required for them.
 
-Known integration limitation: `gz.msgs.TwistWithCovariance` has no header, so
-the ROS `/dvl/vel` message arrives with an empty `frame_id` and a zero stamp.
-A2 can add `frame_id: dvl_link` to the bridge entry; for a valid stamp, A2/A3
-should decide between `override_timestamps_with_wall_time` or a small relay.
+DVL header handling: A2's bridge maps Gazebo's headerless
+`gz.msgs.TwistWithCovariance` to `/dvl/vel_raw`; `dvl_stamp_relay.py` then
+adds `frame_id: dvl_link` and the simulation timestamp and publishes
+`/dvl/vel`. No wall-clock override is needed.
 
 ## Validation performed (Jazzy + Gazebo Harmonic 8.15, WSL Ubuntu 24.04)
 
@@ -150,6 +152,15 @@ should decide between `override_timestamps_with_wall_time` or a small relay.
   `DVL linear z = 0.97 m/s`.
 - A2 bridge: `/imu/data`, `/dvl/vel`, `/depth`, `/cam/rgb`, `/sonar`,
   `/clock`, and all `/thrusters/cmd_*` appeared and carried data.
+- Clean A2 + A3 integration via `auv_gazebo/simulation.launch.py` (no manual
+  bridge restart, no manual relay): all A2 nodes stayed alive; sensor rates in
+  simulation time were IMU 200.00, DVL 10.00, depth 20.00, camera 29.996, and
+  sonar 15.002 Hz. A3 produced `/odom/filtered` at 50.3 Hz and
+  `/thrusters/pwm` at 50.3 Hz. A +10 N heave command for ~2.8 s produced DVL
+  `z = 0.165 m/s` and raised `odom z` by 0.50 m; the robot stayed within
+  5 mm of its spawn depth with no command.
+- `colcon test` for `auv_description`, `auv_gazebo`, and
+  `auv_control_lowlevel`: 38 tests passed, 0 failed.
 - RTX 4060 Laptop GPU is visible in WSL and OGRE2 uses it (5-8% utilization,
   ~1.1 GB). Measured in **simulation time** from `/clock`:
 

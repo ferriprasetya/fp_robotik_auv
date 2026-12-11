@@ -39,6 +39,7 @@ def launch_setup(context, *args, **kwargs):
     spawn_z = LaunchConfiguration("spawn_z").perform(context)
     spawn_yaw = LaunchConfiguration("spawn_yaw").perform(context)
     spawn_delay = float(LaunchConfiguration("spawn_delay").perform(context))
+    bridge_delay = float(LaunchConfiguration("bridge_delay").perform(context))
 
     actions = [
         AppendEnvironmentVariable(
@@ -95,11 +96,16 @@ def launch_setup(context, *args, **kwargs):
 
     if bridge_config:
         actions.append(
-            Node(
-                package="ros_gz_bridge",
-                executable="parameter_bridge",
-                output="screen",
-                parameters=[{"config_file": bridge_config}],
+            TimerAction(
+                period=spawn_delay + bridge_delay,
+                actions=[
+                    Node(
+                        package="ros_gz_bridge",
+                        executable="parameter_bridge",
+                        output="screen",
+                        parameters=[{"config_file": bridge_config}],
+                    )
+                ],
             )
         )
 
@@ -142,6 +148,11 @@ def generate_launch_description():
                 "spawn_delay",
                 default_value="2.0",
                 description="Seconds to wait before calling ros_gz_sim create.",
+            ),
+            DeclareLaunchArgument(
+                "bridge_delay",
+                default_value="1.0",
+                description="Seconds after spawn before starting ros_gz_bridge.",
             ),
             OpaqueFunction(function=launch_setup),
         ]
