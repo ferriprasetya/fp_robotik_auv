@@ -96,7 +96,6 @@ class EnvironmentContractTest(unittest.TestCase):
 
     def test_procedural_defect_meshes_sit_on_the_declared_structure_surfaces(self):
         expectations = (
-            ("concrete_cracks/meshes/cracks.obj", 0.556, 3.5),
             ("marine_biofouling/meshes/algae.obj", 0.560, 3.5),
             ("steel_corrosion/meshes/rust.obj", 0.148, 3.4),
         )
@@ -114,14 +113,18 @@ class EnvironmentContractTest(unittest.TestCase):
 
         crack_model = ET.parse(PACKAGE / "models" / "concrete_cracks" / "model.sdf").getroot()
         crack_visuals = crack_model.findall(".//visual")
-        self.assertGreater(len(crack_visuals), 100)
+        self.assertEqual(len(crack_visuals), 3)
         for visual in crack_visuals:
             fields = [float(value) for value in (visual.findtext("pose") or "").split()]
             radial_center = math.hypot(fields[0], fields[1])
-            radial_half_depth = float(visual.findtext("geometry/box/size").split()[0]) / 2
-            # Decal thickness overlaps the concrete shaft but remains near its radius.
-            self.assertGreaterEqual(radial_center - radial_half_depth, 0.54)
-            self.assertLessEqual(radial_center + radial_half_depth, 0.58)
+            texture = visual.findtext("material/pbr/metal/albedo_map")
+            self.assertAlmostEqual(radial_center, 0.557, places=5)
+            self.assertTrue(texture.startswith("model://submerged_pier/materials/crack_underwater_"))
+            self.assertTrue((PACKAGE / "models" / texture.removeprefix("model://")).is_file())
+            self.assertEqual(visual.findtext("geometry/mesh/uri"), "model://concrete_cracks/meshes/cracks.obj")
+        mesh_text = (PACKAGE / "models" / "concrete_cracks" / "meshes" / "cracks.obj").read_text(encoding="utf-8")
+        self.assertIn("vt 0.00000000 0.00000000", mesh_text)
+        self.assertIn("f 1/1/1 2/2/2", mesh_text)
 
     def test_ground_truth_structure_centers_match_world_includes(self):
         truth = json.loads((PACKAGE / "config" / "defect_ground_truth.json").read_text(encoding="utf-8"))
@@ -169,6 +172,7 @@ class EnvironmentContractTest(unittest.TestCase):
             PACKAGE / "scripts" / "robot_response_recorder.py",
             PACKAGE / "scripts" / "generate_defect_meshes.py",
             PACKAGE / "scripts" / "generate_defect_textures.py",
+            PACKAGE / "scripts" / "generate_sdnet_underwater_textures.py",
             PACKAGE / "scripts" / "measure_sensor_rates.py",
             PACKAGE / "scripts" / "thruster_surge_probe.py",
             PACKAGE / "scripts" / "thruster_channel_probe.py",
@@ -179,11 +183,24 @@ class EnvironmentContractTest(unittest.TestCase):
         for relative in (
             "submerged_pier/materials/concrete_albedo.png",
             "steel_pile/materials/steel_albedo.png",
+            "submerged_pier/materials/crack_underwater_01.png",
+            "submerged_pier/materials/crack_underwater_02.png",
+            "submerged_pier/materials/crack_underwater_03.png",
         ):
             data = (PACKAGE / "models" / relative).read_bytes()
             with self.subTest(asset=relative):
                 self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
                 self.assertGreater(len(data), 1000)
+
+    def test_sdnet_crack_sources_are_kept_and_cited_by_ground_truth(self):
+        truth = json.loads((PACKAGE / "config" / "defect_ground_truth.json").read_text(encoding="utf-8"))
+        crack_entries = [entry for entry in truth["defects"] if entry["class"] == "crack"]
+        self.assertEqual(len(crack_entries), 3)
+        for entry in crack_entries:
+            source_path = PACKAGE / "models" / entry["source_image"]
+            self.assertTrue(source_path.is_file())
+            self.assertEqual(entry["extent_m"], [0.30, 0.002, 0.30])
+            self.assertEqual(entry["texture_scale_factor"], 5.0)
 
 
 if __name__ == "__main__":

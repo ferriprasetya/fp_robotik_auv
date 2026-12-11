@@ -13,7 +13,7 @@ T2.2 selesai untuk fungsi inti. Validasi full TAM delapan thruster, orbit dengan
 ## B. Implementation Summary
 
 1. **World bawah laut:** seabed, submerged pier, footing, pipa baja, pencahayaan teal, physics 1 ms, DART/FCL, Sensors OGRE2, dan buoyancy yang hanya diterapkan pada displacement volume AUV.
-2. **Defect benchmark:** crack gelap, corrosion oranye, biofouling hijau; aset procedural disimpan lokal dan metadata ground truth terstruktur berdasarkan ID/kelas/posisi/ukuran.
+2. **Defect benchmark:** tiga patch retak memakai foto SDNET2018 yang diberi augmentasi tampilan bawah air dan dipetakan ke panel UV di pier; corrosion oranye dan biofouling hijau tetap berupa aset procedural. Ground truth menyimpan kelas, posisi, ukuran, dan sumber tekstur.
 3. **Current disturbance:** E1 tenang, E2 konstan, E3 dinamis seeded, E4 profil setara E3 untuk ablation. Node mencatat vector current dengan waktu simulasi.
 4. **Bridge:** topic sensor dan aktuator mengikuti kontrak. DVL raw dialihkan ke `/dvl/vel_raw`; relay tunggal menerbitkan `/dvl/vel` dengan `dvl_link` dan ROS simulation time.
 5. **Launch integrasi:** satu launch menjalankan world, spawn model A1, bridge, current publisher, DVL relay, dan recorder. System plugin/resource path ditemukan lewat package index sehingga tidak membutuhkan path manual.
@@ -27,6 +27,9 @@ T2.2 selesai untuk fungsi inti. Validasi full TAM delapan thruster, orbit dengan
 | `ros2_ws/src/auv_gazebo/models/` | Baru/diubah | Pier, pipe, collision geometry, tekstur, dan tiga kelas decal |
 | `ros2_ws/src/auv_gazebo/config/scenarios.json` | Baru | Parameter E1–E4 |
 | `ros2_ws/src/auv_gazebo/config/defect_ground_truth.json` | Baru | Defect IDs, classes, koordinat, dimensi, asset, negative samples |
+| `ros2_ws/src/auv_gazebo/models/concrete_cracks/materials/` | Baru | Tiga foto crack sumber SDNET2018 yang dipertahankan tanpa augmentasi |
+| `ros2_ws/src/auv_gazebo/models/submerged_pier/materials/crack_underwater_*.png` | Baru | Tiga varian tekstur crack berwarna cyan/teal dengan haze, penyerapan merah, blur ringan, pencahayaan, dan partikel |
+| `ros2_ws/src/auv_gazebo/scripts/generate_sdnet_underwater_textures.py` | Baru | Membuat ulang tekstur hasil augmentasi secara deterministik dari foto sumber |
 | `ros2_ws/src/auv_gazebo/config/ros_gz_bridge.yaml` | Diubah | Mapping sensor, current, DVL raw, delapan thruster |
 | `ros2_ws/src/auv_gazebo/launch/simulation.launch.py` | Baru | Launch end-to-end, spawn, environment path, current, relay, recorder |
 | `ros2_ws/src/auv_gazebo/scripts/` | Baru/diubah | Current profile/node, DVL relay, recorder, asset generators, rate probe, surge probe |
@@ -50,7 +53,7 @@ colcon test --packages-select auv_gazebo
 colcon test-result --verbose
 ```
 
-Hasil verifikasi terakhir: `auv_description` dan `auv_gazebo` berhasil dibangun; **12 tes passed, 0 errors, 0 failures, 0 skipped**. File build/test log ada di `evaluation/results/anggota_2/build_and_test.log`.
+Revalidasi setelah revisi tekstur SDNET2018: `colcon build --packages-up-to auv_gazebo` berhasil membangun `auv_description` dan `auv_gazebo`; `colcon test --packages-select auv_gazebo` lulus **12/12 tes, 0 errors, 0 failures, 0 skipped**. Generator tekstur SDNET juga berhasil dijalankan. Frame kamera dan rate sensor hasil runtime tersimpan pada evidence di bawah.
 
 Runtime validation yang berhasil:
 
@@ -58,7 +61,7 @@ Runtime validation yang berhasil:
 - Topic `/clock`, `/imu/data`, `/dvl/vel_raw`, `/dvl/vel`, `/depth`, `/cam/rgb`, `/sonar`, current, dan delapan command thruster muncul.
 - BlueROV2 berhasil di-spawn. DVL menerima stamp simulasi dan `frame_id=dvl_link`; IMU `imu_link`; tekanan `depth_link`.
 - Headless mode berhenti bersih. GUI mode membuka jendela `Gazebo Sim (Ubuntu-24.04)` lewat WSLg; sesi GUI ini perlu penghentian paksa setelah Ctrl+C.
-- `gz sdf -k` menyatakan tiga model defect valid. Build/test dan smoke test dijalankan setelah perubahan terakhir.
+- `gz sdf -k` menerima model SDF `concrete_cracks` dan `submerged_pier`; world SDF juga lolos pemeriksaan struktur XML dan include asset oleh tes kontrak. Smoke test E1–E4 sebelumnya serta frame kamera SDNET membuktikan simulasi dan tekstur tampil saat runtime.
 
 ## E. Actual Quantitative Results
 
@@ -68,7 +71,7 @@ Runtime validation yang berhasil:
 | Rate IMU | `193–200 Hz` berdasarkan header simulation time | PASS |
 | Rate DVL | `10 Hz`, frame `dvl_link` | PASS |
 | Rate depth | `20 Hz`, frame `depth_link` | PASS |
-| Rate kamera | `19.9–22.0 Hz`, `640×480`, `rgb8` (WSL) | PASS; di bawah update rate model 30 Hz karena performa WSL |
+| Rate kamera | `19.9–26.7 Hz`, `640×480`, `rgb8` (WSL; beberapa sesi) | PASS; di bawah update rate model 30 Hz karena performa WSL |
 | Rate sonar | `15 Hz`, 5×3 sektor / 15 titik sektor | PASS |
 | E1 current | `0 m/s`; 30 sampel pada file run tersimpan | PASS |
 | E1 mean besar kecepatan DVL | `0.00348 m/s`; 299 sampel response | PASS sebagai baseline aktual |
@@ -92,6 +95,8 @@ CSV hasil per skenario ada di `evaluation/results/anggota_2/E{1,2,3,4}_{current,
 | `evaluation/results/anggota_2/camera_frame_E1.png` | Kamera robot pada posisi spawn default; frame RGB asli ROS |
 | `evaluation/results/anggota_2/camera_pier_defects.png` | Crack dan biofouling pada sisi beton dari sudut inspeksi |
 | `evaluation/results/anggota_2/camera_steel_corrosion.png` | Patch corrosion pada pipa baja dari posisi stand-off |
+| `evaluation/results/anggota_2/camera_sdnet_pier.png` | Frame aktual `/cam/rgb` ketika panel crack SDNET2018 terpasang pada pier |
+| `evaluation/results/anggota_2/sensor_rates_sdnet.json` | Rate sensor dan informasi frame dari sesi pengambilan kamera SDNET |
 | `evaluation/results/anggota_2/sensor_rates_E1.json` | Rate, rentang waktu simulasi, dimensi/encoding sensor |
 
 File gambar diambil langsung dari `/cam/rgb` selama runtime, bukan dirender dari model mesh secara offline. Screenshot GUI dan video demonstrasi tidak disimpan.
@@ -165,14 +170,16 @@ ros2 run auv_gazebo measure_sensor_rates.py --duration 20 --output sensor_rates.
 
 - Respons dasar kedelapan channel sudah terukur dengan pulse individual. Full TAM (gaya dan momen terhadap sumbu x/y/z), kalibrasi, serta validasi yaw/roll/pitch dengan allocator A3 belum dilakukan.
 - Orbit kontinu beberapa elevasi serta station-keeping dengan controller belum diuji; package menyediakan geometri, posisi spawn, dan target stand-off.
-- Kamera sekitar 20 Hz pada WSL, bukan 30 Hz; masih sesuai batas kontrak 15–30 Hz. Real-time factor kurang dari 1.
+- Kamera terukur `19.9–26.7 Hz` pada WSL, di bawah update rate model 30 Hz; hasilnya masih sesuai batas kontrak 15–30 Hz. Real-time factor kurang dari 1.
 - GUI WSLg tampil, tetapi Ctrl+C di sesi tes tidak menutupnya cleanly. Headless adalah mode paling stabil untuk batch.
 - `gz_frame_id` adalah extension yang memicu warning parser SDF pada A1; message frame runtime tetap benar.
-- Visual turbidity belum memodelkan scattering optik. Defect procedural bukan data foto; A4/A8 tetap perlu menjalankan evaluasi detector.
+- Visual turbidity belum memodelkan scattering optik; A4/A8 tetap perlu menjalankan evaluasi detector.
+- Crack pada pier memakai tiga foto cracked bridge-deck SDNET2018 dengan augmentasi warna/kejernihan bawah air yang mempertahankan pola crack. Karena foto sumber berukuran patch 60×60 mm, tiap panel simulasi diperbesar 5× menjadi 30×30 cm agar crack terlihat dari kamera 640×480 pada jarak inspeksi 1.5 m. Faktor ini tercatat pada ground truth; dimensi panel bukan skala asli sampel.
+- SDNET2018 menyediakan label kelas untuk keseluruhan patch, bukan mask piksel crack. Tekstur ini cocok sebagai tampilan visual untuk simulasi, tetapi tidak menghasilkan anotasi segmentation ground truth. Korosi dan biofouling masih procedural.
 - EKF, baseline PID, mission planner, detector, RL training/policy, dan evaluator adalah dependency tim yang belum digabungkan ke run ini.
 
 ## K. Final Assessment
 
 - **T2.2:** Selesai untuk world, asset, bridge, current, launch, dan validasi mandiri. Core DoD terpenuhi dengan uji yang tercatat.
 - **T4.1:** Interface dan launch siap digabungkan; uji full stack menunggu node A3/A4/A7/A8. Dukungan anggota 2 selesai.
-- **T5.1:** Current/response runs E1–E4, seed, ground truth, dan kamera tersedia untuk benchmark. Analisis detector dan metrik kontrol menunggu implementasi A4/A5/A6/A8.
+- **T5.1:** Current/response runs E1–E4, seed, ground truth, dan kamera tersedia untuk benchmark. Tiga tekstur crack memakai sampel SDNET2018 yang dicatat ID-nya di ground truth; analisis detector dan metrik kontrol menunggu implementasi A4/A5/A6/A8.

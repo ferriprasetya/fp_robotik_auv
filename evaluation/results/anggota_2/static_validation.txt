@@ -32,3 +32,5 @@ Known test limits:
 - Full orbit, station keeping, optical scattering, and full-stack evaluation with other members' nodes are not tested.
 - WSLg GUI appeared, but Ctrl+C shutdown needed a forced signal; headless run exits cleanly.
 - Gazebo reports the A1 gz_frame_id SDF extension as unknown; runtime message frames are populated.
+
+Latest SDNET2018 revision check (2026-12-11): texture generation completed; build of auv_description and auv_gazebo succeeded; auv_gazebo package tests passed 12/12; concrete_cracks and submerged_pier SDFs reported Valid. Gazebo world XML and model include references are covered by the 12-test package contract suite. SDNET camera evidence and sensor rate JSON are present in this folder.

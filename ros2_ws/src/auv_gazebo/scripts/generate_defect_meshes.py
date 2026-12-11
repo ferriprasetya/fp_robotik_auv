@@ -129,51 +129,59 @@ def surface_box_decal(name: str, theta: float, radius: float, z: float,
 
 
 def generate_cracks() -> None:
-    mesh = ObjMesh()
-    decal_visuals: list[str] = []
-    rng = random.Random(72)
-    radius = 0.556
-    for theta_center, z_center, length in ((math.pi, 0.36, 0.82), (2.35, -0.92, 0.62), (3.72, -2.12, 0.73)):
-        s_center = theta_center * radius
-        count = 38
-        path = []
-        for index in range(count):
-            t = index / (count - 1)
-            s = s_center + (t - 0.5) * length + 0.025 * math.sin(t * 19.0 + z_center)
-            z = z_center + (t - 0.5) * 0.85 + 0.055 * math.sin(t * 15.0 + 0.7) + rng.uniform(-0.012, 0.012)
-            path.append((s, z))
-        mesh.add_crack(path, 0.014, radius)
-        paths = [(path, 0.014)]
-        # Short offshoots make the cracks branched instead of straight painted lines.
-        for branch_t, direction in ((0.30, -1.0), (0.63, 1.0)):
-            start_i = round(branch_t * (count - 1))
-            start = path[start_i]
-            branch = [
-                (start[0] + direction * step * 0.012, start[1] + step * 0.022 + 0.012 * math.sin(step))
-                for step in range(22)
-            ]
-            mesh.add_crack(branch, 0.009, radius)
-            paths.append((branch, 0.009))
-        for line, width in paths:
-            for start, end in zip(line, line[1:]):
-                ds, dz = end[0] - start[0], end[1] - start[1]
-                mid_s, mid_z = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
-                # Follow the cylinder: local X is radial, local Y is tangent.
-                theta = mid_s / radius
-                decal_radius = 0.558
-                x = decal_radius * math.cos(theta)
-                y = decal_radius * math.sin(theta)
-                length = math.hypot(ds, dz) + 0.006
-                # After yaw=theta, local +Z tilts along the s/z path by this roll.
-                roll = math.atan2(-ds, dz)
-                decal_visuals.append(box_decal(
-                    f"crack_{len(decal_visuals):03d}",
-                    (x, y, mid_z, roll, theta),
-                    (0.014, width, length),
-                    (0.055, 0.040, 0.026),
-                ))
-    mesh.write(ROOT / "concrete_cracks" / "meshes" / "cracks.obj")
-    write_visual_model("concrete_cracks", "crack_decals", decal_visuals)
+    """Map SDNET2018 photos to curved 30x30 cm panels on the pier shaft."""
+    radius = 0.557
+    patch_width = 0.30
+    patch_height = 0.30
+    steps = 32
+    mesh_path = ROOT / "concrete_cracks" / "meshes" / "cracks.obj"
+    mesh_path.parent.mkdir(parents=True, exist_ok=True)
+    with mesh_path.open("w", encoding="utf-8", newline="\n") as output:
+        output.write("# UV-mapped curved panel; texture is from an SDNET2018 60x60 mm patch, enlarged 5x for camera visibility.\n")
+        for row in range(steps + 1):
+            v = row / steps
+            z = (v - 0.5) * patch_height
+            for column in range(steps + 1):
+                u = column / steps
+                arc = (u - 0.5) * patch_width
+                radial_x = radius * (math.cos(arc / radius) - 1.0)
+                tangent_y = radius * math.sin(arc / radius)
+                output.write(f"v {radial_x:.8f} {tangent_y:.8f} {z:.8f}\n")
+        for row in range(steps + 1):
+            for column in range(steps + 1):
+                u, v = column / steps, row / steps
+                output.write(f"vt {u:.8f} {v:.8f}\n")
+        for row in range(steps + 1):
+            for column in range(steps + 1):
+                arc = (column / steps - 0.5) * patch_width
+                output.write(f"vn {math.cos(arc / radius):.8f} {math.sin(arc / radius):.8f} 0.00000000\n")
+        for row in range(steps):
+            for column in range(steps):
+                lower_left = row * (steps + 1) + column + 1
+                lower_right = lower_left + 1
+                upper_left = lower_left + steps + 1
+                upper_right = upper_left + 1
+                output.write(
+                    f"f {lower_left}/{lower_left}/{lower_left} {lower_right}/{lower_right}/{lower_right} {upper_right}/{upper_right}/{upper_right}\n"
+                    f"f {lower_left}/{lower_left}/{lower_left} {upper_right}/{upper_right}/{upper_right} {upper_left}/{upper_left}/{upper_left}\n"
+                )
+    patches = (
+        ("crack_sdnet2018_01", math.pi, 0.36, "crack_underwater_01.png"),
+        ("crack_sdnet2018_02", 2.35, -0.92, "crack_underwater_02.png"),
+        ("crack_sdnet2018_03", 3.72, -2.12, "crack_underwater_03.png"),
+    )
+    visuals = []
+    for name, theta, z, texture in patches:
+        x, y = radius * math.cos(theta), radius * math.sin(theta)
+        visuals.append(
+            f'      <visual name="{name}"><pose>{x:.8f} {y:.8f} {z:.5f} 0 0 {theta:.8f}</pose>'
+            '<geometry><mesh><uri>model://concrete_cracks/meshes/cracks.obj</uri></mesh></geometry>'
+            '<material><ambient>0.72 0.78 0.76 1</ambient><diffuse>1 1 1 1</diffuse>'
+            '<specular>0.01 0.01 0.01 1</specular><pbr><metal>'
+            f'<albedo_map>model://submerged_pier/materials/{texture}</albedo_map>'
+            '<roughness>0.98</roughness></metal></pbr></material></visual>'
+        )
+    write_visual_model("concrete_cracks", "sdnet2018_crack_patches", visuals)
 
 
 def add_irregular_patch(mesh: ObjMesh, rng: random.Random, theta: float, z: float,

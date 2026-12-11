@@ -9,6 +9,7 @@ install(PROGRAMS
   scripts/robot_response_recorder.py
   scripts/generate_defect_meshes.py
   scripts/generate_defect_textures.py
+  scripts/generate_sdnet_underwater_textures.py
   scripts/measure_sensor_rates.py
   scripts/thruster_surge_probe.py
   scripts/thruster_channel_probe.py

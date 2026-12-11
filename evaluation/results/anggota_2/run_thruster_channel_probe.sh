@@ -2,11 +2,12 @@
 set -e
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
-ros2 launch auv_gazebo simulation.launch.py scenario:=E1 headless:=true > /tmp/anggota2_probe_sim.log 2>&1 &
+setsid ros2 launch auv_gazebo simulation.launch.py scenario:=E1 headless:=true > /tmp/anggota2_probe_sim.log 2>&1 &
 sim_pid=$!
 cleanup() {
-  kill -INT "$sim_pid" 2>/dev/null || true
+  kill -INT -- "-$sim_pid" 2>/dev/null || true
   wait "$sim_pid" 2>/dev/null || true
+  kill -TERM -- "-$sim_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 ready=0
