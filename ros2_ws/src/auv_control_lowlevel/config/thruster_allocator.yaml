@@ -1,0 +1,7 @@
+thruster_allocator_node:
+  ros__parameters:
+    command_timeout: 0.25
+    odom_timeout: 0.25
+    attitude_kp: [4.0, 4.0]
+    attitude_kd: [1.0, 1.0]
+    max_attitude_torque: 5.0

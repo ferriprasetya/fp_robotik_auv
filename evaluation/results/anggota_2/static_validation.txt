@@ -1,0 +1,34 @@
+Anggota 2 validation summary
+Date: 2026-12-11 (Asia/Jakarta)
+
+Environment:
+- Windows host with Ubuntu 24.04 running in WSL2
+- ROS 2 Jazzy; Gazebo Harmonic / Gazebo Sim 8.15.0
+- Python 3.12.3; CMake 3.28.3; GCC 13.3.0
+- WSLg display available: DISPLAY=:0, WAYLAND_DISPLAY=wayland-0
+
+Build and automated tests:
+- colcon build --packages-up-to auv_gazebo: 2 packages finished
+- colcon test --packages-select auv_gazebo: 12 tests, 0 errors, 0 failures, 0 skipped
+- Latest verification was run after fixing and adding the individual thruster probe.
+- See build_and_test.log for captured command output.
+
+Runtime:
+- E1, E2, E3, E4 launches completed headless; GUI launch opened Gazebo through WSLg.
+- BlueROV2 spawned. Required sensor, current, DVL relay, and thruster topics appeared.
+- Gazebo subscribed to /model/bluerov2_heavy/ocean_current with no manually set plugin path.
+- DVL frame_id=dvl_link and simulation timestamp verified; IMU and depth frames/rates verified.
+- Rate samples (simulation time): IMU ~193-200 Hz, DVL 10 Hz, depth 20 Hz, camera ~20-22 Hz, sonar 15 Hz.
+- Camera frames from /cam/rgb show pier defects and steel corrosion; PNG evidence is saved in this folder.
+- E1: zero current, 30 current samples, 299 DVL response samples, mean DVL speed 0.00348 m/s.
+- E2: current 0.5 m/s produced mean DVL speed ~0.459 m/s.
+- E3/E4 seeded current profiles and response CSVs are saved in this folder.
+- Individual 2 N, 2 s pulses on T1-T8 all reached active Gazebo subscribers and produced DVL samples. Per-channel means: T1 0.056, T2 0.125, T3 0.034, T4 0.082, T5 0.094, T6 0.117, T7 0.139, T8 0.148 m/s. See thruster_channel_responses.csv.
+- Collision control: free-space spawn x=0.95 m moved to x=2.200 m under balanced T1-T4, 2 N each, 6 s.
+- Contact case: same surge probe at x=2.30 m remained at x~2.300 m beside pier. See paired response CSVs.
+
+Known test limits:
+- The eight thruster responses are functional checks, not a calibrated thrust-allocation matrix or full force/moment characterization.
+- Full orbit, station keeping, optical scattering, and full-stack evaluation with other members' nodes are not tested.
+- WSLg GUI appeared, but Ctrl+C shutdown needed a forced signal; headless run exits cleanly.
+- Gazebo reports the A1 gz_frame_id SDF extension as unknown; runtime message frames are populated.

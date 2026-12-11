@@ -1,0 +1,550 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <model name="bluerov2_heavy">
+    <static>false</static>
+    <self_collide>false</self_collide>
+    <allow_auto_disable>false</allow_auto_disable>
+
+    <!-- base_link origin is the Center of Mass (CoM), per
+         contracts/topics_contract.md and hydrodynamics_params.yaml. -->
+    <link name="base_link">
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <!-- 11.5 kg total: 11.484 + 8*0.002 (thrusters). -->
+        <mass>11.484</mass>
+        <inertia>
+          <ixx>0.16</ixx>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyy>0.16</iyy>
+          <iyz>0</iyz>
+          <izz>0.28</izz>
+        </inertia>
+        <!-- Positive physical added mass, applied by DART.  This is the stable
+             path; the plugin's <xDotU> parameters are known to be numerically
+             unstable, so <disable_added_mass> is set below. -->
+        <fluid_added_mass>
+          <xx>5.5</xx>
+          <yy>12.7</yy>
+          <zz>14.57</zz>
+          <pp>0.12</pp>
+          <qq>0.12</qq>
+          <rr>0.12</rr>
+        </fluid_added_mass>
+      </inertial>
+
+      <visual name="hull_visual">
+        <!-- The supplied mesh is authored with its origin at the bottom-center
+             datum (Honu Robotics glTF profile, Y-up).  The glTF axes become
+             ROS/Gazebo axes with rpy=(pi/2, 0, pi/2); the translation places
+             the mesh CoM (0.000303, 0, 0.122008 in the datum frame) at
+             base_link. -->
+        <pose>-0.000303 0 -0.122008 1.5708 0 1.5708</pose>
+        <geometry>
+          <mesh>
+            <uri>../meshes/bluerov2_heavy/bluerov2_heavy_chassis_visual.glb</uri>
+          </mesh>
+        </geometry>
+      </visual>
+
+      <!-- Displacement volume: rho * V = 1025 * 0.01122 = 11.5005 kg, i.e.
+           neutral buoyancy for 11.5 kg.  The centre of the box is the centre
+           of buoyancy (CoB = [0, 0, 0.02] relative to CoM). -->
+      <collision name="buoyancy_displacement">
+        <pose>0 0 0.02 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.4571 0.5747 0.042711</size>
+          </box>
+        </geometry>
+      </collision>
+
+      <!-- Sensors are attached to base_link, not to fixed child links: fixed
+           links are lumped by the physics engine and their scene node is not a
+           usable rendering parent.  <gz_frame_id> keeps the contract frame in
+           the published message; the TF frames live in the URDF. -->
+      <sensor name="imu_sensor" type="imu">
+        <pose>-0.003563 0 0.065842 0 0 0</pose>
+        <topic>/bluerov2/imu</topic>
+        <update_rate>200</update_rate>
+        <always_on>1</always_on>
+        <gz_frame_id>imu_link</gz_frame_id>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>0.002</stddev></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+
+      <sensor name="camera_sensor" type="camera">
+        <!-- Just ahead of the 0.2285 m hull nose, so the lens is not inside the
+             chassis mesh. -->
+        <pose>0.240000 0 0.115842 0 0 0</pose>
+        <topic>/bluerov2/camera/image</topic>
+        <update_rate>30</update_rate>
+        <always_on>1</always_on>
+        <gz_frame_id>camera_link</gz_frame_id>
+        <camera>
+          <horizontal_fov>1.5708</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>0.10</near>
+            <far>20.0</far>
+          </clip>
+        </camera>
+      </sensor>
+
+      <!-- 5 azimuth x 3 elevation = 15 sectors, matching O_t[9..23].
+           The point cloud is published on <topic>/points by gpu_lidar. -->
+      <sensor name="sonar_sensor" type="gpu_lidar">
+        <pose>0.156437 0 0.195842 0 0 0</pose>
+        <topic>/bluerov2/sonar</topic>
+        <update_rate>15</update_rate>
+        <always_on>1</always_on>
+        <visualize>false</visualize>
+        <gz_frame_id>sonar_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>5</samples>
+              <resolution>1</resolution>
+              <min_angle>-1.0472</min_angle>
+              <max_angle>1.0472</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>3</samples>
+              <resolution>1</resolution>
+              <min_angle>-0.2618</min_angle>
+              <max_angle>0.2618</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.10</min>
+            <max>6.0</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0</mean>
+            <stddev>0.02</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </link>
+
+    <!-- ==================== Thrusters (T1..T8) ====================
+         Link orientation is chosen so the link +Z axis equals the thrust
+         direction from contracts/hydrodynamics_params.yaml.  The Thruster
+         system applies force along jointWorldPose.Rot() * jointAxis. -->
+    <link name="thruster_1">
+      <pose>0.1355 -0.100 -0.0725 0 1.5707963267948966 0.7853981633974483</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_ccw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_1_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_1</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_2">
+      <pose>0.1355 0.100 -0.0725 0 1.5707963267948966 -0.7853981633974483</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_ccw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_2_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_2</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_3">
+      <pose>-0.1475 -0.100 -0.0725 0 1.5707963267948966 2.356194490192345</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_cw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_3_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_3</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_4">
+      <pose>-0.1475 0.100 -0.0725 0 1.5707963267948966 -2.356194490192345</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_cw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_4_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_4</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_5">
+      <pose>0.120 -0.218 0.0 0 0 0</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_ccw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_5_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_5</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_6">
+      <pose>0.120 0.218 0.0 0 0 0</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_cw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_6_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_6</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_7">
+      <pose>-0.120 -0.218 0.0 0 0 0</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_cw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_7_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_7</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <link name="thruster_8">
+      <pose>-0.120 0.218 0.0 0 0 0</pose>
+      <inertial>
+        <pose>0 0 0 0 0 0</pose>
+        <mass>0.002</mass>
+        <inertia>
+          <ixx>1e-5</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>1e-5</iyy><iyz>0</iyz><izz>1e-5</izz>
+        </inertia>
+      </inertial>
+      <visual name="body_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_thruster_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+      <visual name="prop_visual">
+        <pose>0 0 0 0 0 1.5708</pose>
+        <geometry>
+          <mesh><uri>../meshes/bluerov2_heavy/t200_prop_ccw_visual.glb</uri></mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name="thruster_8_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>thruster_8</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>-1e12</lower><upper>1e12</upper><effort>1000</effort><velocity>1000</velocity></limit>
+      </axis>
+    </joint>
+
+    <!-- ==================== Hydrodynamics ====================
+         Coefficients are the negated physical values from
+         contracts/hydrodynamics_params.yaml, following the SDF convention of
+         gz-sim-hydrodynamics-system (see the plugin's HydrodynamicsUtils.hh:
+         linear and quadratic terms are negated internally, added mass uses
+         X_u_dot < 0). -->
+    <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+      <link_name>base_link</link_name>
+      <namespace>bluerov2_heavy</namespace>
+      <default_current>0 0 0</default_current>
+      <disable_added_mass>true</disable_added_mass>
+      <xU>-4.03</xU>
+      <yV>-6.22</yV>
+      <zW>-5.18</zW>
+      <kP>-0.07</kP>
+      <mQ>-0.07</mQ>
+      <nR>-0.07</nR>
+      <xUabsU>-18.18</xUabsU>
+      <yVabsV>-21.66</yVabsV>
+      <zWabsW>-36.99</zWabsW>
+      <kPabsP>-1.55</kPabsP>
+      <mQabsQ>-1.55</mQabsQ>
+      <nRabsR>-1.55</nRabsR>
+    </plugin>
+
+    <!-- ==================== 8 thruster plugins ==================== -->
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_1_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_2_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_3_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_4_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_5_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_6_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_7_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>bluerov2_heavy</namespace>
+      <joint_name>thruster_8_joint</joint_name>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <fluid_density>1025</fluid_density>
+      <propeller_diameter>0.076</propeller_diameter>
+      <velocity_control>true</velocity_control>
+      <use_angvel_cmd>false</use_angvel_cmd>
+      <min_thrust_cmd>-40</min_thrust_cmd>
+      <max_thrust_cmd>40</max_thrust_cmd>
+    </plugin>
+
+    <!-- ==================== DVL & depth ====================
+         Gazebo has no DVL sensor that publishes TwistWithCovariance, and its
+         air_pressure sensor models the atmosphere, not water.  These small
+         systems publish exactly the message types expected by
+         auv_gazebo/config/ros_gz_bridge.yaml. -->
+    <plugin filename="auv-dvl-sensor-system" name="auv::systems::DvlSensorSystem">
+      <!-- Fixed child links are lumped by the physics engine, so their
+           WorldLinearVelocity component is not updated.  The DVL frame is an
+           offset without rotation, so base_link velocity is identical. -->
+      <link_name>base_link</link_name>
+      <topic>/bluerov2/dvl/velocity</topic>
+      <update_rate>10</update_rate>
+      <noise_stddev>0.002</noise_stddev>
+      <noise_seed>42</noise_seed>
+    </plugin>
+
+    <plugin filename="auv-depth-pressure-system" name="auv::systems::DepthPressureSystem">
+      <link_name>base_link</link_name>
+      <topic>/bluerov2/depth/pressure</topic>
+      <frame_id>depth_link</frame_id>
+      <z_offset>0.067992</z_offset>
+      <update_rate>20</update_rate>
+      <fluid_density>1025</fluid_density>
+      <atmospheric_pressure>101325</atmospheric_pressure>
+      <gravity>9.81</gravity>
+      <noise_stddev>50</noise_stddev>
+      <noise_seed>42</noise_seed>
+    </plugin>
+  </model>
+</sdf>
