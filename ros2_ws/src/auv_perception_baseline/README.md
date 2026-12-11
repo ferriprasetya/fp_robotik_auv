@@ -24,7 +24,8 @@ cd ros2_ws
 source /opt/ros/<distro>/setup.bash
 colcon build --packages-select auv_interfaces auv_perception_baseline
 source install/setup.bash
-python3 -m pytest src/auv_perception_baseline/test -v
+colcon test --packages-select auv_perception_baseline
+colcon test-result --verbose
 ```
 
 ## Menjalankan Bersama Simulasi (A1 + A2 + A3 + A4)

@@ -16,6 +16,9 @@ setup(
         (os.path.join('share', package_name, 'models'), glob('models/*.onnx') + glob('models/*.json')),
     ],
     install_requires=['setuptools'],
+    extras_require={
+        'test': ['pytest'],
+    },
     zip_safe=True,
     maintainer='Anggota 4',
     maintainer_email='anggota4@example.com',
