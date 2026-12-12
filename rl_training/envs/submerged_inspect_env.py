@@ -1,6 +1,7 @@
 """Offline 6-DOF BlueROV2 inspection environment for Gymnasium."""
 
-from math import atan2, cos, hypot, pi, sin
+import json
+from math import atan2, cos, exp, hypot, pi, sin
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -20,6 +21,9 @@ DEFAULT_REWARD_WEIGHTS = {
 }
 
 DEFAULT_HYDRO_PATH = Path(__file__).resolve().parents[2] / 'contracts/hydrodynamics_params.yaml'
+DEFAULT_JAVA_SEA_PROFILE_PATH = (
+    Path(__file__).resolve().parents[2] / 'contracts/java_sea_env_profile.json'
+)
 
 # Shaft and sensor geometry from the Gazebo inspection world and BlueROV2 SDF.
 PIER_CENTER = np.array([3.0, 0.0, -3.65])
@@ -65,10 +69,19 @@ class SubmergedInspectEnv(gym.Env):
         inspection = self.hydro_params['inspection']
         self.dt = float(environment['control_dt'])
         self._current_range = environment['dr_current_range']
-        self._weight = robot['mass'] * environment['gravity']
-        self._buoyancy = (
-            robot['buoyancy_volume'] * environment['fluid_density'] * environment['gravity']
-        )
+        self._gravity = float(environment['gravity'])
+        self._nominal_density = float(environment['fluid_density'])
+        self._buoyancy_volume = float(robot['buoyancy_volume'])
+        self._weight = robot['mass'] * self._gravity
+        self._buoyancy = self._buoyancy_volume * self._nominal_density * self._gravity
+
+        self._java_sea_profile: dict[str, Any] | None = None
+        java_sea_path = Path(config.get('java_sea_profile_path', DEFAULT_JAVA_SEA_PROFILE_PATH))
+        if java_sea_path.is_file():
+            self._java_sea_profile = json.loads(java_sea_path.read_text(encoding='utf-8'))
+        default_mode = 'java_sea' if self._java_sea_profile is not None else 'legacy'
+        self._default_offshore_mode = str(config.get('offshore_mode', default_mode))
+        self._active_offshore_mode = self._default_offshore_mode
         self._cog = np.array(robot['cog'], dtype=float)
         self._cob = np.array(robot['cob'], dtype=float)
         cog_skew = _skew(self._cog)
@@ -135,15 +148,74 @@ class SubmergedInspectEnv(gym.Env):
         self._rotation = np.eye(3)
         self._velocity = np.zeros(6)
         self._drag = self._nominal_drag.copy()
-        if self.enable_dr:
-            current_speed = self.np_random.uniform(*self._current_range)
-            self._drag *= self.np_random.uniform(0.8, 1.2, size=self._drag.shape)
+        self._active_offshore_mode = str(options.get('offshore_mode', self._default_offshore_mode))
+        self._active_preset: dict[str, Any] | None = None
+        self._gm_state = [0.0, 0.0, 0.0]  # [dv_speed, dtheta, dw_vert]
+        self._wave_params = (0.0, 6.5, 0.0)  # (amp_m, period_s, dir_rad)
+        self._turb_amp = 0.0
+        self._base_speed = 0.0
+        self._base_angle = 0.0
+
+        preset_name = options.get('java_sea_preset')
+        if preset_name and self._java_sea_profile is not None:
+            presets = self._java_sea_profile['evaluation_presets']
+            if preset_name not in presets:
+                raise ValueError(f'Unknown java_sea_preset {preset_name!r}')
+            self._active_preset = presets[preset_name]
+            self._active_offshore_mode = 'java_sea'
+            self._wave_params = (
+                float(self._active_preset['wave_amplitude_m']),
+                float(self._active_preset['wave_period_s']),
+                float(np.radians(self._active_preset['surface_direction_deg'])),
+            )
+            self._turb_amp = float(self._active_preset['turbulence_amp'])
+            rho = float(np.interp(
+                self._position[2],
+                self._active_preset['depth_levels_enu_m'][::-1],
+                self._active_preset['density_kg_m3'][::-1],
+            ))
+            self._buoyancy = self._buoyancy_volume * rho * self._gravity
+            self._fluid_density = rho
+        elif self._active_offshore_mode == 'java_sea' and self._java_sea_profile is not None:
+            dr = self._java_sea_profile['domain_randomization']
+            if self.enable_dr:
+                self._base_speed = float(self.np_random.uniform(*dr['speed_range_mps']))
+                self._base_angle = float(self.np_random.uniform(-pi, pi))
+                self._drag *= self.np_random.uniform(0.8, 1.2, size=self._drag.shape)
+                rho = float(self.np_random.uniform(*dr['density_range_kg_m3']))
+                wave_amp = float(self.np_random.uniform(*dr['wave_amplitude_range_m']))
+                wave_period = float(self.np_random.uniform(*dr['wave_period_range_s']))
+                wave_dir = self._base_angle + float(self.np_random.uniform(-0.35, 0.35))
+                self._wave_params = (wave_amp, wave_period, wave_dir)
+                self._turb_amp = float(self.np_random.uniform(*dr['turbulence_amp_range']))
+            else:
+                self._base_speed = 0.0
+                self._base_angle = 0.0
+                rho = float(dr['nominal_density_kg_m3'])
+                self._wave_params = (0.0, 6.5, 0.0)
+                self._turb_amp = 0.0
+            self._buoyancy = self._buoyancy_volume * rho * self._gravity
+            self._fluid_density = rho
         else:
-            current_speed = 0.0
-        current_speed = float(options.get('current_speed', current_speed))
-        if not 0.0 <= current_speed <= self._current_range[1]:
-            raise ValueError(f"current_speed must be in [0, {self._current_range[1]}] m/s")
-        self._current_world = np.array([0.0, current_speed, 0.0])
+            if self.enable_dr:
+                current_speed = float(self.np_random.uniform(*self._current_range))
+                self._drag *= self.np_random.uniform(0.8, 1.2, size=self._drag.shape)
+            else:
+                current_speed = 0.0
+            current_speed = float(options.get('current_speed', current_speed))
+            if not 0.0 <= current_speed <= self._current_range[1]:
+                raise ValueError(f"current_speed must be in [0, {self._current_range[1]}] m/s")
+            self._base_speed = current_speed
+            self._base_angle = pi / 2.0
+            self._buoyancy = self._buoyancy_volume * self._nominal_density * self._gravity
+            self._fluid_density = self._nominal_density
+
+        if 'current_speed' in options and self._active_preset is None:
+            self._base_speed = float(options['current_speed'])
+            self._base_angle = float(options.get('current_angle_rad', pi / 2.0))
+
+        self._current_world = np.zeros(3)
+        self._update_offshore_current()
         error = self._waypoints[0] - self._position
         return self._observation(error), self._info(float(np.linalg.norm(error)))
 
@@ -192,8 +264,67 @@ class SubmergedInspectEnv(gym.Env):
         truncated = not terminated and self._step_count >= self._max_steps
         return self._observation(error), float(reward), terminated, truncated, info
 
+    def _update_offshore_current(self) -> None:
+        """Update 3D fluid current from Java Sea stratified profile, waves, and turbulence."""
+        if self._active_offshore_mode != 'java_sea' or self._java_sea_profile is None:
+            self._current_world[0] = self._base_speed * cos(self._base_angle)
+            self._current_world[1] = self._base_speed * sin(self._base_angle)
+            self._current_world[2] = 0.0
+            return
+
+        z = float(self._position[2])
+        if self._active_preset is not None:
+            z_asc = self._active_preset['depth_levels_enu_m'][::-1]
+            bx = float(np.interp(z, z_asc, self._active_preset['uo_mps'][::-1]))
+            by = float(np.interp(z, z_asc, self._active_preset['vo_mps'][::-1]))
+            base_speed = hypot(bx, by)
+            base_angle = atan2(by, bx) if base_speed > 1e-9 else 0.0
+            depth_scale = 1.0
+        else:
+            base_speed = self._base_speed
+            base_angle = self._base_angle
+            strat = self._java_sea_profile['domain_randomization']['stratified_depth_scale']
+            # strat is sorted descending from 0.0 down to -9.573
+            z_asc = [pt[0] for pt in reversed(strat)]
+            s_asc = [pt[1] for pt in reversed(strat)]
+            depth_scale = float(np.interp(z, z_asc, s_asc))
+
+        if self._turb_amp > 0.0:
+            r0 = float(self.np_random.random()) - 0.5
+            r1 = float(self.np_random.random()) - 0.5
+            r2 = float(self.np_random.random()) - 0.5
+            self._gm_state[0] = float(np.clip((1.0 - self.dt * 0.15) * self._gm_state[0] + self._turb_amp * r0, -0.20, 0.20))
+            self._gm_state[1] = float(np.clip((1.0 - self.dt * 0.12) * self._gm_state[1] + self._turb_amp * 1.5 * r1, -0.35, 0.35))
+            self._gm_state[2] = float(np.clip((1.0 - self.dt * 0.20) * self._gm_state[2] + self._turb_amp * 0.6 * r2, -0.12, 0.12))
+
+        eff_speed = max(0.0, base_speed * depth_scale + self._gm_state[0]) if base_speed > 1e-9 else abs(self._gm_state[0]) * 0.25
+        eff_angle = base_angle + self._gm_state[1]
+
+        vx = eff_speed * cos(eff_angle)
+        vy = eff_speed * sin(eff_angle)
+        vz = self._gm_state[2]
+
+        amp, period, theta = self._wave_params
+        if amp > 0.0 and period > 0.0:
+            t_sim = self._step_count * self.dt
+            z_c = min(z, 0.0)
+            for a_i, p_i, th_i, ph_i in ((amp, period, theta, 0.0), (amp * 0.40, max(period * 0.58, 2.0), theta + 0.35, 1.1)):
+                omega = 2.0 * pi / p_i
+                k = (omega * omega) / self._gravity
+                atten = exp(k * z_c)
+                arg = omega * t_sim + ph_i
+                u_orb = a_i * omega * atten * cos(arg)
+                vx += u_orb * cos(th_i)
+                vy += u_orb * sin(th_i)
+                vz += a_i * omega * atten * sin(arg)
+
+        self._current_world[0] = vx
+        self._current_world[1] = vy
+        self._current_world[2] = vz
+
     def _integrate(self, action: np.ndarray) -> None:
-        """Integrate the Fossen equations with linear current in the world frame."""
+        """Integrate the Fossen equations with 3D offshore current in the world frame."""
+        self._update_offshore_current()
         rotation = self._rotation
         current_body = rotation.T @ self._current_world
         relative_velocity = self._velocity.copy()
@@ -298,7 +429,9 @@ class SubmergedInspectEnv(gym.Env):
             'waypoint_index': self._waypoint_index,
             'target_distance': distance,
             'station_keep_time': self._station_steps * self.dt,
-            'current_speed': float(self._current_world[1]),
+            'current_speed': float(hypot(self._current_world[0], self._current_world[1])),
+            'fluid_density': float(self._fluid_density),
+            'offshore_mode': self._active_offshore_mode,
             'collision': collision,
             'is_success': success,
         }
