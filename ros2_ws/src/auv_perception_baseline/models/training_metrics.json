@@ -1,0 +1,138 @@
+{
+  "model_name": "UnderwaterDefectCNN",
+  "classes": [
+    "crack",
+    "corrosion",
+    "biofouling",
+    "none"
+  ],
+  "input_size": 128,
+  "roi_margin_x": 0.22,
+  "roi_margin_y": 0.05,
+  "param_count": 43988,
+  "onnx_size_kb": 173.53,
+  "onnx_cv2_max_abs_diff": 1.1920928955078125e-06,
+  "train_samples": 1280,
+  "val_samples": 320,
+  "epochs": 35,
+  "seed": 42,
+  "device": "cuda",
+  "validation_metrics": {
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "per_class": {
+      "crack": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 80
+      },
+      "corrosion": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 80
+      },
+      "biofouling": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 80
+      },
+      "none": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 80
+      }
+    },
+    "confusion_matrix": [
+      [
+        80,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        80,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        80,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        80
+      ]
+    ]
+  },
+  "holdout_a2_evaluation": {
+    "camera_sdnet_pier.png": {
+      "expected": "crack",
+      "predicted": "crack",
+      "confidence": 0.9942,
+      "probs": {
+        "crack": 0.9942,
+        "corrosion": 0.0023,
+        "biofouling": 0.0012,
+        "none": 0.0023
+      },
+      "correct": true
+    },
+    "camera_pier_defects.png": {
+      "expected": "biofouling",
+      "predicted": "biofouling",
+      "confidence": 0.9964,
+      "probs": {
+        "crack": 0.0008,
+        "corrosion": 0.0017,
+        "biofouling": 0.9964,
+        "none": 0.0011
+      },
+      "correct": true
+    },
+    "camera_steel_corrosion.png": {
+      "expected": "corrosion",
+      "predicted": "corrosion",
+      "confidence": 0.9681,
+      "probs": {
+        "crack": 0.0165,
+        "corrosion": 0.9681,
+        "biofouling": 0.0096,
+        "none": 0.0058
+      },
+      "correct": true
+    },
+    "crop_clean_concrete": {
+      "expected": "none",
+      "predicted": "none",
+      "confidence": 0.9751,
+      "probs": {
+        "crack": 0.0038,
+        "corrosion": 0.0052,
+        "biofouling": 0.0159,
+        "none": 0.9751
+      },
+      "correct": true
+    },
+    "crop_water_seabed": {
+      "expected": "none",
+      "predicted": "none",
+      "confidence": 0.9605,
+      "probs": {
+        "crack": 0.013,
+        "corrosion": 0.0122,
+        "biofouling": 0.0143,
+        "none": 0.9605
+      },
+      "correct": true
+    }
+  }
+}

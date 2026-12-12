@@ -1,0 +1,79 @@
+# Configuration for auv_perception_baseline (PIC: Anggota 4)
+# Aligned with contracts/topics_contract.md, contracts/hydrodynamics_params.yaml,
+# auv_description (bluerov2_heavy.sdf), auv_gazebo (submerged_pier), and auv_control_lowlevel.
+
+defect_detector_node:
+  ros__parameters:
+    camera_topic: "/cam/rgb"
+    sonar_topic: "/sonar"
+    odom_topic: "/odom/filtered"
+    output_topic: "/inspect_surface"
+    output_frame_id: "odom"
+
+    # Sensor mounting offsets in base_link & camera optics (bluerov2_heavy.sdf)
+    camera_offset: [0.240000, 0.0, 0.115842]
+    sonar_offset: [0.156437, 0.0, 0.195842]
+    camera_hfov_rad: 1.5708
+
+    # Sonar standoff extraction (meters / radians)
+    sonar_min_range: 0.1
+    sonar_max_range: 6.0
+    sonar_front_fov_rad: 0.5236  # ~30 deg half-angle cone (+X)
+    default_standoff_distance: 1.5
+
+    # Detector backend: "cnn" (lightweight ONNX via OpenCV DNN) or "opencv" (classical fallback)
+    detector_backend: "cnn"
+    cnn_model_path: ""  # empty = auto-resolve share/auv_perception_baseline/models/defect_cnn.onnx
+    cnn_input_size: 128
+
+    # Inspection ROI & turbid-water classification thresholds (calibrated on auv_gazebo frames)
+    roi_margin_x: 0.22
+    roi_margin_y: 0.05
+    enable_clahe: true
+    clahe_clip_limit: 3.0
+    min_confidence: 0.50
+    publish_none: false
+    crack_blackhat_threshold: 16
+    crack_min_area_ratio: 0.003
+    corrosion_min_area_ratio: 0.008
+    biofouling_min_area_ratio: 0.010
+
+baseline_pid_node:
+  ros__parameters:
+    odom_topic: "/odom/filtered"
+    sonar_topic: "/sonar"
+    target_pose_topic: "/target_pose"
+    cmd_wrench_topic: "/cmd_wrench"
+    base_frame_id: "base_link"
+
+    # 50 Hz control loop (control_dt = 0.02s)
+    control_rate_hz: 50.0
+    sensor_timeout_sec: 0.5
+
+    # 6-DOF PID gains [x, y, z, roll, pitch, yaw] in body frame
+    # Tuned against contracts/hydrodynamics_params.yaml & auv_control_lowlevel TAM
+    # (roll/pitch gains kept gentle because thruster_allocator_node runs inner attitude loop)
+    pid:
+      kp: [36.0, 36.0, 42.0, 2.0, 2.0, 14.0]
+      ki: [10.0, 10.0, 10.0, 0.0, 0.0, 2.0]
+      kd: [22.0, 22.0, 25.0, 0.8, 0.8, 5.0]
+      integral_limit: [3.0, 3.0, 3.0, 0.5, 0.5, 1.5]
+
+    # Wrench saturation limits (contracts/hydrodynamics_params.yaml)
+    wrench_limits:
+      fx_max: 80.0
+      fy_max: 80.0
+      fz_max: 100.0
+      tx_max: 15.0
+      ty_max: 15.0
+      tz_max: 25.0
+
+    # Artificial Potential Field (APF) obstacle avoidance from /sonar
+    apf:
+      enabled: true
+      safe_distance: 1.2
+      repulsive_gain: 18.0
+      max_repulsive_force: 40.0
+      sonar_min_range: 0.1
+      sonar_max_range: 6.0
+      sonar_offset: [0.156437, 0.0, 0.195842]
