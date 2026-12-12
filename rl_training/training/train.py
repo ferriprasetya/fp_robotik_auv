@@ -38,7 +38,7 @@ def make_env(
             enable_dr=enable_dr,
         )
         env.reset(seed=seed + rank)
-        return Monitor(env)
+        return Monitor(env, info_keywords=('is_success', 'collision', 'waypoint_index'))
 
     return _init
 
@@ -74,6 +74,7 @@ def build_model(
             learning_starts=int(hp.get('learning_starts', 5_000)),
             tau=float(hp.get('tau', 0.005)),
             ent_coef=hp.get('ent_coef', 'auto'),
+            gradient_steps=int(hp.get('gradient_steps', 2)),
             policy_kwargs={'net_arch': net_arch},
         )
 
@@ -85,6 +86,7 @@ def build_model(
             n_epochs=int(hp.get('n_epochs', 10)),
             clip_range=float(hp.get('clip_range', 0.2)),
             gae_lambda=float(hp.get('gae_lambda', 0.95)),
+            ent_coef=float(hp.get('ppo_ent_coef', 0.005)),
             policy_kwargs={'net_arch': {'pi': net_arch, 'vf': net_arch}},
         )
 
@@ -192,7 +194,8 @@ def main() -> None:
 
         callbacks.append(WandbCallback(verbose=1))
 
-    model = build_model(algo, train_env, cfg, tb_dir, seed, args.device)
+    device = 'cpu' if (args.device == 'auto' and algo == 'ppo') else args.device
+    model = build_model(algo, train_env, cfg, tb_dir, seed, device)
     print(f"[Train] run={run_name} | algo={algo.upper()} | dr={enable_dr} | envs={args.n_envs}")
     print(f"[Tracking] tensorboard_log={tb_dir} | checkpoints={ckpt_dir}")
 
