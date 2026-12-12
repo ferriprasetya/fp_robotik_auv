@@ -15,11 +15,22 @@
   gz_type_name: "gz.msgs.IMU"
   direction: GZ_TO_ROS
 
-- ros_topic_name: "/dvl/vel"
+- ros_topic_name: "/dvl/vel_raw"
+  # Internal ROS name: relay adds simulation timestamp and dvl_link frame,
+  # then publishes the public contract topic /dvl/vel.
   gz_topic_name: "/bluerov2/dvl/velocity"
   ros_type_name: "geometry_msgs/msg/TwistWithCovarianceStamped"
   gz_type_name: "gz.msgs.TwistWithCovariance"
+  frame_id: "dvl_link"
   direction: GZ_TO_ROS
+
+# Gazebo Harmonic Hydrodynamics subscribes to this vector when the model
+# plugin namespace is "bluerov2_heavy".
+- ros_topic_name: "/environment/ocean_current"
+  gz_topic_name: "/model/bluerov2_heavy/ocean_current"
+  ros_type_name: "geometry_msgs/msg/Vector3"
+  gz_type_name: "gz.msgs.Vector3d"
+  direction: ROS_TO_GZ
 
 - ros_topic_name: "/depth"
   gz_topic_name: "/bluerov2/depth/pressure"

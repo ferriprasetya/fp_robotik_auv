@@ -1,0 +1,94 @@
+# Parameter mirror for the native SDF.  The SDF is the runtime source of
+# truth; test/test_model_contract.py fails if this file and the SDF drift
+# apart.  Values come from contracts/hydrodynamics_params.yaml (T1.1).
+
+environment:
+  fluid_density: 1025.0
+  gravity: 9.81
+  physics_step: 0.001
+  atmospheric_pressure: 101325.0
+
+robot:
+  name: "bluerov2_heavy"
+  mass: 11.5
+  base_link_mass: 11.479
+  buoyancy_volume: 0.01122
+  cog: [0.0, 0.0, 0.0]
+  cob: [0.0, 0.0, 0.02]
+  inertia_diagonal: [0.16, 0.16, 0.28]
+
+  # Collision box that realises buoyancy_volume and CoB.  It is also the
+  # contact geometry, so the box spans the hull footprint.
+  displacement_box:
+    size: [0.4571, 0.5747, 0.042711]
+    pose: [0.0, 0.0, 0.02, 0.0, 0.0, 0.0]
+
+  added_mass_diagonal: [5.5, 12.7, 14.57, 0.12, 0.12, 0.12]
+  linear_drag_diagonal: [4.03, 6.22, 5.18, 0.07, 0.07, 0.07]
+  quadratic_drag_diagonal: [18.18, 21.66, 36.99, 1.55, 1.55, 1.55]
+
+actuation:
+  num_thrusters: 8
+  max_thrust_per_thruster: 40.0
+  propeller_diameter: 0.076
+  thrust_coefficient: 0.02
+  thrusters:
+    - {id: 1, name: thruster_1_front_right,      position: [0.1355, -0.100, -0.0725], direction: [0.7071, 0.7071, 0.0],  rpy: [0.0, 1.5707963267948966, 0.7853981633974483]}
+    - {id: 2, name: thruster_2_front_left,       position: [0.1355, 0.100, -0.0725],  direction: [0.7071, -0.7071, 0.0], rpy: [0.0, 1.5707963267948966, -0.7853981633974483]}
+    - {id: 3, name: thruster_3_rear_right,       position: [-0.1475, -0.100, -0.0725], direction: [-0.7071, 0.7071, 0.0], rpy: [0.0, 1.5707963267948966, 2.356194490192345]}
+    - {id: 4, name: thruster_4_rear_left,        position: [-0.1475, 0.100, -0.0725], direction: [-0.7071, -0.7071, 0.0], rpy: [0.0, 1.5707963267948966, -2.356194490192345]}
+    - {id: 5, name: thruster_5_vert_front_right, position: [0.120, -0.218, 0.0],    direction: [0.0, 0.0, 1.0], rpy: [0.0, 0.0, 0.0]}
+    - {id: 6, name: thruster_6_vert_front_left,  position: [0.120, 0.218, 0.0],     direction: [0.0, 0.0, 1.0], rpy: [0.0, 0.0, 0.0]}
+    - {id: 7, name: thruster_7_vert_rear_right,  position: [-0.120, -0.218, 0.0],   direction: [0.0, 0.0, 1.0], rpy: [0.0, 0.0, 0.0]}
+    - {id: 8, name: thruster_8_vert_rear_left,   position: [-0.120, 0.218, 0.0],    direction: [0.0, 0.0, 1.0], rpy: [0.0, 0.0, 0.0]}
+
+sensors:
+  imu:
+    link: imu_link
+    gazebo_topic: /bluerov2/imu
+    ros_topic: /imu/data
+    update_rate: 200.0
+    pose: [-0.003563, 0.0, 0.065842]
+    noise:
+      angular_velocity_stddev: 0.0002
+      linear_acceleration_stddev: 0.002
+  dvl:
+    link: dvl_link
+    plugin_link: base_link
+    gazebo_topic: /bluerov2/dvl/velocity
+    ros_topic: /dvl/vel
+    update_rate: 10.0
+    pose: [-0.123563, 0.0, -0.074158]
+    noise_stddev: 0.002
+  depth:
+    link: depth_link
+    plugin_link: base_link
+    z_offset: 0.067992
+    gazebo_topic: /bluerov2/depth/pressure
+    ros_topic: /depth
+    update_rate: 20.0
+    pose: [-0.210303, 0.030000, 0.067992]
+    noise_stddev: 50.0
+  camera:
+    link: camera_link
+    gazebo_topic: /bluerov2/camera/image
+    ros_topic: /cam/rgb
+    update_rate: 30.0
+    pose: [0.240000, 0.0, 0.115842]
+    width: 640
+    height: 480
+    horizontal_fov: 1.5708
+  sonar:
+    link: sonar_link
+    gazebo_topic: /bluerov2/sonar
+    gz_pointcloud_topic: /bluerov2/sonar/points
+    ros_topic: /sonar
+    update_rate: 15.0
+    pose: [0.156437, 0.0, 0.195842]
+    horizontal_samples: 5
+    vertical_samples: 3
+    horizontal_fov: 2.0944
+    vertical_fov: 0.5236
+    range_min: 0.10
+    range_max: 6.0
+    noise_stddev: 0.02

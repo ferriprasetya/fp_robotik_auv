@@ -1,16 +1,40 @@
-"""Fossen 6-DOF Gymnasium Environment for Underwater Pier Inspection (PIC: Anggota 5).
+"""Offline 6-DOF BlueROV2 inspection environment for Gymnasium."""
 
-Mengikuti kontrak:
-- contracts/topics_contract.md: O_t (24-dim float32), A_t (4-dim [-1, 1] float32)
-- contracts/hydrodynamics_params.yaml: parameter M, D, buoyancy, wrench limits
-"""
-
+from math import atan2, cos, hypot, pi, sin
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Mapping
 
 import gymnasium as gym
 import numpy as np
 import yaml
+
+
+DEFAULT_REWARD_WEIGHTS = {
+    'w1_progress': 1.0,
+    'w2_heading': 0.5,
+    'w3_standoff': 0.5,
+    'w4_action': 0.01,
+    'w5_proximity': 1.0,
+    'r_station': 0.5,
+    'r_collision': 50.0,
+}
+
+DEFAULT_HYDRO_PATH = Path(__file__).resolve().parents[2] / 'contracts/hydrodynamics_params.yaml'
+
+# Shaft and sensor geometry from the Gazebo inspection world and BlueROV2 SDF.
+PIER_CENTER = np.array([3.0, 0.0, -3.65])
+PIER_RADIUS = 0.55
+PIER_HALF_HEIGHT = 3.5
+SONAR_OFFSET = np.array([0.156437, 0.0, 0.195842])
+SONAR_MIN_RANGE = 0.10
+SEABED_Z = -7.85
+HULL_RADIUS = 0.30
+
+
+def _skew(vector: np.ndarray) -> np.ndarray:
+    """Return the matrix for the cross product with vector."""
+    x, y, z = vector
+    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
 
 
 class SubmergedInspectEnv(gym.Env):
@@ -18,63 +42,263 @@ class SubmergedInspectEnv(gym.Env):
 
     def __init__(
         self,
-        hydro_params_path: Optional[str] = None,
-        reward_weights: Optional[Dict[str, float]] = None,
-        enable_dr: bool = True,
+        hydro_params_path: str | Path | None = None,
+        reward_weights: Mapping[str, float] | None = None,
+        enable_dr: bool | None = None,
+        *,
+        config: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__()
-        self.enable_dr = enable_dr
+        if config is None:
+            config = {}
+        self.enable_dr = enable_dr if enable_dr is not None else config.get('enable_dr', True)
+        self.reward_weights = DEFAULT_REWARD_WEIGHTS.copy()
+        self.reward_weights.update(config.get('reward_weights', {}))
+        if reward_weights is not None:
+            self.reward_weights.update(reward_weights)
 
-        if hydro_params_path is None:
-            hydro_params_path = str(
-                Path(__file__).resolve().parents[2] / 'contracts' / 'hydrodynamics_params.yaml'
-            )
-        with open(hydro_params_path, 'r', encoding='utf-8') as f:
-            self.hydro_params = yaml.safe_load(f)
+        with open(hydro_params_path or DEFAULT_HYDRO_PATH, encoding='utf-8') as stream:
+            self.hydro_params = yaml.safe_load(stream)
 
-        self.reward_weights = reward_weights or {
-            'w1_progress': 1.0,
-            'w2_heading': 0.5,
-            'w3_standoff': 0.5,
-            'w4_action': 0.01,
-            'w5_proximity': 1.0,
-            'r_station': 0.5,
-            'r_collision': 50.0,
-        }
+        environment = self.hydro_params['environment']
+        robot = self.hydro_params['robot']
+        inspection = self.hydro_params['inspection']
+        self.dt = float(environment['control_dt'])
+        self._current_range = environment['dr_current_range']
+        self._weight = robot['mass'] * environment['gravity']
+        self._buoyancy = (
+            robot['buoyancy_volume'] * environment['fluid_density'] * environment['gravity']
+        )
+        self._cog = np.array(robot['cog'], dtype=float)
+        self._cob = np.array(robot['cob'], dtype=float)
+        cog_skew = _skew(self._cog)
+        mass = robot['mass']
+        self._rigid_mass = np.block([
+            [mass * np.eye(3), -mass * cog_skew],
+            [mass * cog_skew, np.diag(robot['inertia_diagonal']) - mass * cog_skew @ cog_skew],
+        ])
+        self._added_mass = np.array(robot['added_mass_diagonal'], dtype=float)
+        self._inverse_mass = np.linalg.inv(self._rigid_mass + np.diag(self._added_mass))
+        self._nominal_drag = np.array([
+            robot['linear_drag_diagonal'], robot['quadratic_drag_diagonal']
+        ], dtype=float)
 
-        # O_t: [dx, dy, dz, sin(dpsi), cos(dpsi), u, v, w, r, sonar_0..14] = 24 dims
+        limits = self.hydro_params['actuation']['wrench_limits']
+        self._wrench_limits = np.array([
+            limits['fx_max'], limits['fy_max'], limits['fz_max'], limits['tau_psi_max'],
+        ])
+        self._ideal_standoff = inspection['ideal_standoff_distance']
+        self._minimum_standoff = inspection['standoff_min']
+        self._position_tolerance = inspection['station_keep_error_tol']
+        self._station_steps_required = int(np.ceil(inspection['station_keep_duration'] / self.dt))
+        self._sonar_max_range = inspection['sonar_max_range']
+
+        # One ray per sector, in elevation-major order as on the simulated sonar.
+        azimuth = np.linspace(-pi / 3, pi / 3, inspection['sonar_azimuth_bins'])
+        elevation = np.linspace(-pi / 12, pi / 12, inspection['sonar_elevation_bins'])
+        azimuth, elevation = np.meshgrid(azimuth, elevation)
+        self._sonar_rays = np.column_stack((
+            (np.cos(elevation) * np.cos(azimuth)).ravel(),
+            (np.cos(elevation) * np.sin(azimuth)).ravel(),
+            np.sin(elevation).ravel(),
+        ))
+        position_limit = self._sonar_max_range
         self.observation_space = gym.spaces.Box(
-            low=-np.inf, high=np.inf, shape=(24,), dtype=np.float32
+            low=np.array([-position_limit] * 3 + [-1.0] * 2 + [-np.inf] * 4
+                         + [0.0] * len(self._sonar_rays), dtype=np.float32),
+            high=np.array([position_limit] * 3 + [1.0] * 2 + [np.inf] * 4
+                          + [1.0] * len(self._sonar_rays), dtype=np.float32),
         )
-        # A_t: [tau_x, tau_y, tau_z, tau_psi] normalized in [-1, 1]
-        self.action_space = gym.spaces.Box(
-            low=-1.0, high=1.0, shape=(4,), dtype=np.float32
-        )
+        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(4,), dtype=np.float32)
 
-        self._step_count = 0
+        # Start west of the shaft, then follow one loop with varying depth.
+        bearings = np.linspace(pi, 3 * pi, 9)
+        radius = PIER_RADIUS + self._ideal_standoff
+        self._waypoints = PIER_CENTER + np.column_stack((
+            radius * np.cos(bearings), radius * np.sin(bearings), 0.5 * np.sin(bearings),
+        ))
+        self._waypoint_headings = bearings - pi
         self._max_steps = 1000
 
     def reset(
-        self,
-        *,
-        seed: Optional[int] = None,
-        options: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[np.ndarray, Dict[str, Any]]:
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
+        if options is None:
+            options = {}
         self._step_count = 0
-        # TODO (Anggota 5): Initialize 6-DOF state, waypoints, pier geometry & DR params
-        obs = np.zeros(24, dtype=np.float32)
-        return obs, {}
+        self._station_steps = 0
+        self._phase = 'TRANSIT'
+        self._waypoint_index = 0
+        self._position = self._waypoints[0].copy()
+        self._position[0] -= 0.5
+        self._rotation = np.eye(3)
+        self._velocity = np.zeros(6)
+        self._drag = self._nominal_drag.copy()
+        if self.enable_dr:
+            current_speed = self.np_random.uniform(*self._current_range)
+            self._drag *= self.np_random.uniform(0.8, 1.2, size=self._drag.shape)
+        else:
+            current_speed = 0.0
+        current_speed = float(options.get('current_speed', current_speed))
+        if not 0.0 <= current_speed <= self._current_range[1]:
+            raise ValueError(f"current_speed must be in [0, {self._current_range[1]}] m/s")
+        self._current_world = np.array([0.0, current_speed, 0.0])
+        error = self._waypoints[0] - self._position
+        return self._observation(error), self._info(float(np.linalg.norm(error)))
 
-    def step(
-        self, action: np.ndarray
-    ) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
+    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        action = np.clip(action, -1.0, 1.0)
         self._step_count += 1
-        # TODO (Anggota 5): Integrate Fossen 6-DOF dynamics, 3D raycast sonar, compute reward
-        obs = np.zeros(24, dtype=np.float32)
-        reward = 0.0
-        terminated = False
-        truncated = self._step_count >= self._max_steps
-        info: Dict[str, Any] = {}
-        return obs, reward, terminated, truncated, info
+        target = self._waypoints[self._waypoint_index]
+        previous_distance = float(np.linalg.norm(target - self._position))
+        self._integrate(action)
+        distance = float(np.linalg.norm(target - self._position))
+        radial_distance = hypot(*(self._position[:2] - PIER_CENTER[:2]))
+        height_from_center = abs(self._position[2] - PIER_CENTER[2])
+        distance_to_shaft = hypot(
+            max(0.0, radial_distance - PIER_RADIUS),
+            max(0.0, height_from_center - PIER_HALF_HEIGHT),
+        )
+        collision = bool(
+            distance_to_shaft <= HULL_RADIUS
+            or self._position[2] <= SEABED_Z + HULL_RADIUS
+            or self._position[2] >= -HULL_RADIUS
+        )
+        station_step = self._phase == 'STATION_KEEP' and distance < self._position_tolerance
+        self._station_steps = self._station_steps + 1 if station_step else 0
+        success = self._station_steps >= self._station_steps_required and not collision
+        heading_error = self._heading_error()
+        weights = self.reward_weights
+        reward = (
+            weights['w1_progress'] * (previous_distance - distance)
+            - weights['w2_heading'] * abs(heading_error)
+            - weights['w3_standoff'] * abs(distance_to_shaft - self._ideal_standoff)
+            - weights['w4_action'] * float(action @ action)
+            - weights['w5_proximity'] * max(0.0, self._minimum_standoff - distance_to_shaft)
+            + weights['r_station'] * station_step
+            - weights['r_collision'] * collision
+        )
 
+        terminated = collision or success
+        if not terminated and distance < self._position_tolerance:
+            if self._waypoint_index == len(self._waypoints) - 1:
+                self._phase = 'STATION_KEEP'
+            else:
+                self._phase = 'INSPECT_SCAN'
+                self._waypoint_index += 1
+        error = self._waypoints[self._waypoint_index] - self._position
+        info = self._info(float(np.linalg.norm(error)), collision, success)
+        truncated = not terminated and self._step_count >= self._max_steps
+        return self._observation(error), float(reward), terminated, truncated, info
+
+    def _integrate(self, action: np.ndarray) -> None:
+        """Integrate the Fossen equations with linear current in the world frame."""
+        rotation = self._rotation
+        current_body = rotation.T @ self._current_world
+        relative_velocity = self._velocity.copy()
+        relative_velocity[:3] -= current_body
+        angular_velocity = self._velocity[3:]
+
+        wrench = np.zeros(6)
+        wrench[[0, 1, 2, 5]] = action * self._wrench_limits
+        # Roll/pitch inner loop uses the gains and torque cap of the allocator.
+        roll = atan2(rotation[2, 1], rotation[2, 2])
+        pitch = atan2(-rotation[2, 0], hypot(rotation[0, 0], rotation[1, 0]))
+        attitude_torque = -4.0 * np.array([roll, pitch]) - angular_velocity[:2]
+        wrench[3:5] = np.clip(attitude_torque, -5.0, 5.0)
+
+        rb_momentum = self._rigid_mass @ self._velocity
+        added_momentum = self._added_mass * relative_velocity
+        linear_momentum = rb_momentum[:3] + added_momentum[:3]
+        angular_momentum = rb_momentum[3:] + added_momentum[3:]
+        coriolis_force = np.cross(angular_velocity, linear_momentum)
+        coriolis_torque = (
+            np.cross(angular_velocity, angular_momentum)
+            + np.cross(self._velocity[:3], rb_momentum[:3])
+            + np.cross(relative_velocity[:3], added_momentum[:3])
+        )
+        # A fixed world current changes coordinates as base_link rotates.
+        current_rate = -np.cross(angular_velocity, current_body)
+        wrench[:3] += self._added_mass[:3] * current_rate - coriolis_force
+        wrench[3:] -= coriolis_torque
+
+        linear_drag, quadratic_drag = self._drag
+        wrench -= (linear_drag + quadratic_drag * np.abs(relative_velocity)) * relative_velocity
+        world_up_body = rotation[2]
+        buoyancy_force = self._buoyancy * world_up_body
+        weight_force = -self._weight * world_up_body
+        wrench[:3] += buoyancy_force + weight_force
+        wrench[3:] += np.cross(self._cob, buoyancy_force) + np.cross(self._cog, weight_force)
+
+        self._velocity += self.dt * (self._inverse_mass @ wrench)
+        self._position += self.dt * (rotation @ self._velocity[:3])
+        # Rodrigues' formula integrates body angular velocity without an Euler singularity.
+        delta = self.dt * self._velocity[3:]
+        angle = float(np.linalg.norm(delta))
+        if angle > 1e-12:
+            axis_skew = _skew(delta / angle)
+            increment = sin(angle) * axis_skew + (2 * sin(angle / 2) ** 2) * (axis_skew @ axis_skew)
+            self._rotation = rotation + rotation @ increment
+
+    def _sonar_distances(self, rotation: np.ndarray) -> np.ndarray:
+        """Return distances to the closed cylinder, using max range for misses."""
+        origin = self._position + rotation @ SONAR_OFFSET - PIER_CENTER
+        directions = self._sonar_rays @ rotation.T
+        horizontal = directions[:, :2]
+        a = np.sum(horizontal ** 2, axis=1)
+        b = horizontal @ origin[:2]
+        c = origin[:2] @ origin[:2] - PIER_RADIUS ** 2
+        discriminant = b ** 2 - a * c
+        roots = np.sqrt(np.maximum(discriminant, 0.0))
+        distances = np.full(len(directions), self._sonar_max_range)
+        vertical = directions[:, 2]
+        for numerator in (-b - roots, -b + roots):
+            t = numerator / np.maximum(a, 1e-12)
+            valid = (a > 1e-12) & (discriminant >= 0.0) & (t >= 0.0)
+            valid &= np.abs(origin[2] + t * vertical) <= PIER_HALF_HEIGHT
+            distances = np.minimum(distances, np.where(valid, t, self._sonar_max_range))
+
+        for cap_z in (-PIER_HALF_HEIGHT, PIER_HALF_HEIGHT):
+            t = (cap_z - origin[2]) / np.where(np.abs(vertical) > 1e-12, vertical, np.inf)
+            cap_hits = origin[:2] + t[:, None] * horizontal
+            valid = (np.abs(vertical) > 1e-12) & (t >= 0.0)
+            valid &= np.sum(cap_hits ** 2, axis=1) <= PIER_RADIUS ** 2
+            distances = np.minimum(distances, np.where(valid, t, self._sonar_max_range))
+        return distances
+
+    def _heading_error(self) -> float:
+        yaw = atan2(self._rotation[1, 0], self._rotation[0, 0])
+        difference = self._waypoint_headings[self._waypoint_index] - yaw
+        return atan2(sin(difference), cos(difference))
+
+    def _observation(self, position_error: np.ndarray) -> np.ndarray:
+        observation = np.empty(self.observation_space.shape, dtype=np.float32)
+        observation[:3] = self._rotation.T @ position_error
+        heading_error = self._heading_error()
+        observation[5:8] = self._velocity[:3]
+        observation[8] = self._velocity[5]
+        sonar = self._sonar_distances(self._rotation)
+        if self.enable_dr:
+            observation[:3] += self.np_random.normal(0.0, 0.01, size=3)
+            heading_error += self.np_random.normal(0.0, 0.005)
+            observation[5:9] += self.np_random.normal(0.0, 0.01, size=4)
+            hits = sonar < self._sonar_max_range
+            sonar[hits] += self.np_random.normal(0.0, 0.02, size=np.count_nonzero(hits))
+        observation[3:5] = sin(heading_error), cos(heading_error)
+        sonar = np.clip(sonar, SONAR_MIN_RANGE, self._sonar_max_range)
+        observation[9:] = sonar / self._sonar_max_range
+        return np.clip(observation, self.observation_space.low, self.observation_space.high)
+
+    def _info(
+        self, distance: float, collision: bool = False, success: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            'phase': self._phase,
+            'waypoint_index': self._waypoint_index,
+            'target_distance': distance,
+            'station_keep_time': self._station_steps * self.dt,
+            'current_speed': float(self._current_world[1]),
+            'collision': collision,
+            'is_success': success,
+        }

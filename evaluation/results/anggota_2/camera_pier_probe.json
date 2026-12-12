@@ -1,0 +1,51 @@
+{
+  "measurement_wall_duration_s": 4.0,
+  "rate_basis": "ROS message header timestamps (simulation time)",
+  "sensors": {
+    "/imu/data": {
+      "message_count": 417,
+      "sim_time_start_s": 17.745,
+      "sim_time_end_s": 19.985,
+      "sim_time_span_s": 2.2399999999999984,
+      "rate_hz_sim_time": 185.71428571428584
+    },
+    "/dvl/vel": {
+      "message_count": 22,
+      "sim_time_start_s": 17.8,
+      "sim_time_end_s": 19.9,
+      "sim_time_span_s": 2.099999999999998,
+      "rate_hz_sim_time": 10.00000000000001,
+      "frame_id": "dvl_link"
+    },
+    "/depth": {
+      "message_count": 45,
+      "sim_time_start_s": 17.75,
+      "sim_time_end_s": 19.95,
+      "sim_time_span_s": 2.1999999999999993,
+      "rate_hz_sim_time": 20.000000000000007
+    },
+    "/cam/rgb": {
+      "message_count": 39,
+      "sim_time_start_s": 17.8,
+      "sim_time_end_s": 19.9,
+      "sim_time_span_s": 2.099999999999998,
+      "rate_hz_sim_time": 18.095238095238113,
+      "width": 640,
+      "height": 480,
+      "encoding": "rgb8",
+      "step_bytes": 1920,
+      "data_bytes": 921600
+    },
+    "/sonar": {
+      "message_count": 34,
+      "sim_time_start_s": 17.734,
+      "sim_time_end_s": 19.934,
+      "sim_time_span_s": 2.1999999999999993,
+      "rate_hz_sim_time": 15.000000000000005,
+      "width": 5,
+      "height": 3,
+      "point_step_bytes": 32,
+      "data_bytes": 480
+    }
+  }
+}

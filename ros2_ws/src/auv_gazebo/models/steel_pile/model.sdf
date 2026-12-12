@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="steel_pile">
+    <static>true</static>
+    <link name="pile">
+      <collision name="pipe_collision"><geometry><cylinder><radius>0.14</radius><length>6.8</length></cylinder></geometry></collision>
+      <visual name="pipe_visual"><geometry><cylinder><radius>0.14</radius><length>6.8</length></cylinder></geometry><material><ambient>0.25 0.31 0.32 1</ambient><diffuse>0.36 0.45 0.47 1</diffuse><specular>0.48 0.55 0.56 1</specular><pbr><metal><albedo_map>model://steel_pile/materials/steel_albedo.png</albedo_map><metalness>0.72</metalness><roughness>0.42</roughness></metal></pbr></material></visual>
+      <visual name="upper_collar"><pose>0 0 3.05 0 0 0</pose><geometry><cylinder><radius>0.18</radius><length>0.12</length></cylinder></geometry><material><ambient>0.30 0.34 0.34 1</ambient><diffuse>0.4 0.45 0.45 1</diffuse></material></visual>
+      <visual name="lower_collar"><pose>0 0 -3.05 0 0 0</pose><geometry><cylinder><radius>0.18</radius><length>0.12</length></cylinder></geometry><material><ambient>0.30 0.34 0.34 1</ambient><diffuse>0.4 0.45 0.45 1</diffuse></material></visual>
+    </link>
+  </model>
+</sdf>

@@ -1,0 +1,21 @@
+Command:
+wsl.exe -d Ubuntu-24.04 --cd "/mnt/c/SEMESTER 5/Robotik/fp_robotik_auv/ros2_ws" -- bash -lc "source /opt/ros/jazzy/setup.bash && colcon build --packages-up-to auv_gazebo && source install/setup.bash && colcon test --packages-select auv_gazebo && colcon test-result --verbose"
+
+Starting >>> auv_description
+Finished <<< auv_description [4.17s]
+Starting >>> auv_gazebo
+Finished <<< auv_gazebo [6.75s]
+
+Summary: 2 packages finished [12.0s]
+Starting >>> auv_gazebo
+Finished <<< auv_gazebo [3.27s]
+
+Summary: 1 package finished [4.02s]
+Summary: 12 tests, 0 errors, 0 failures, 0 skipped
+
+Revalidation after SDNET2018 texture revision (2026-12-11):
+Command: source /opt/ros/jazzy/setup.bash; python3 src/auv_gazebo/scripts/generate_sdnet_underwater_textures.py; colcon build --packages-up-to auv_gazebo; source install/setup.bash; colcon test --packages-select auv_gazebo
+Texture generator: completed successfully.
+Build: auv_description and auv_gazebo finished successfully.
+Auv_gazebo automated tests: 12 tests, 0 errors, 0 failures, 0 skipped.
+SDF checks: concrete_cracks and submerged_pier models reported Valid.

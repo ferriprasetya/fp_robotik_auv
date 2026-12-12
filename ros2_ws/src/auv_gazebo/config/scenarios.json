@@ -1,0 +1,28 @@
+{
+  "E1": {
+    "description": "Calm water baseline",
+    "mode": "constant",
+    "speed_mps": 0.0,
+    "direction_deg": 90.0
+  },
+  "E2": {
+    "description": "Constant lateral cross-current",
+    "mode": "constant",
+    "speed_mps": 0.5,
+    "direction_deg": 90.0
+  },
+  "E3": {
+    "description": "Seeded dynamic current",
+    "mode": "dynamic",
+    "min_speed_mps": 0.2,
+    "max_speed_mps": 0.6,
+    "knot_period_s": 8.0
+  },
+  "E4": {
+    "description": "Same environment profile as E3 for DR ablation",
+    "mode": "dynamic",
+    "min_speed_mps": 0.2,
+    "max_speed_mps": 0.6,
+    "knot_period_s": 8.0
+  }
+}
