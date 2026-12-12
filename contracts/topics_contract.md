@@ -43,7 +43,8 @@ Nama `gz_topic_name` pada SDF (`auv_description`) dan `ros_gz_bridge.yaml` (`auv
 
 ## 2. TF2 Frames Convention (REP-103 / ENU)
 
-* `world` / `odom`: Fixed reference frame (ENU: +X East, +Y North, +Z Up; kedalaman permukaan air $z = 0$, bawah laut $z < 0$).
+* `world`: Fixed Gazebo ENU reference frame (+X East, +Y North, +Z Up; permukaan air $z = 0$, bawah laut $z < 0$; pusat pilar default di `(3.0, 0.0, -3.65)` dan spawn default robot di `(0.95, 0.0, -3.65)`).
+* `odom`: Fixed EKF odometry frame (`/odom/filtered`, ENU). Posisi horizontal $(x, y)$ diinisialisasi di `(0.0, 0.0)` relatif terhadap posisi spawn robot `(spawn_x, spawn_y)`, sedangkan kedalaman $z$ bersifat absolut dari sensor tekanan (mis. `-3.65 m` saat spawn). Node perencana (`mission_planner_node`, A7) dan evaluator (`evaluate_bag.py`, A8) wajib memperhitungkan offset `(spawn_x, spawn_y)` saat mengonversi koordinat antara `odom` dan `world` (termasuk `defect_ground_truth.json`).
 * `base_link`: Center of Mass (CoM) BlueROV2 Heavy (+X Forward, +Y Left, +Z Up).
 * `camera_link`: Frame kamera depan menghadap +X `base_link`.
 * `sonar_link`: Frame sensor `gpu_lidar` / Multibeam Sonar menghadap +X `base_link`.
