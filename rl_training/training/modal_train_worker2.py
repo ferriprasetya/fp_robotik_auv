@@ -1,8 +1,7 @@
 """Modal.com cloud GPU runner for RL Worker 2 (Anggota 5 — Main SAC Seed 101, --dr).
 
-Uses NVIDIA A10G (one tier above L4, ~$1.10/hr) paired with 12 vCPUs and
-n_envs=12 to cut per-step Python/CUDA launch overhead and finish 1,200,000 steps
-in under 30 minutes (~20-28 min).
+Uses NVIDIA H100 (~$3.95/hr) paired with 20 vCPUs and n_envs=20 for
+ultra-fast SAC training (~14-16 min total, ~$1.30 total cost).
 
 Usage (from repo root):
     # Detached background run (recommended — keeps running even if terminal closes):
@@ -71,15 +70,15 @@ def _run_cmd(cmd: list[str], cwd: str) -> None:
 
 @app.function(
     image=image,
-    gpu="A10G",
-    cpu=12.0,
-    memory=24576,
-    timeout=3600,  # 60 min safety cap (target ~20-28 min)
+    gpu="H100",
+    cpu=20.0,
+    memory=32768,
+    timeout=3600,  # 60 min safety cap (target ~14-16 min)
     volumes={"/vol": volume},
 )
 def train_worker2_sac_s101(
     total_timesteps: int = 1_200_000,
-    n_envs: int = 12,
+    n_envs: int = 20,
     eval_episodes: int = 30,
     resume_relpath: str = "",
 ) -> dict[str, Any]:
@@ -226,7 +225,7 @@ def train_worker2_sac_s101(
 @app.local_entrypoint()
 def main(
     total_timesteps: int = 1_200_000,
-    n_envs: int = 12,
+    n_envs: int = 20,
     eval_episodes: int = 30,
     resume_relpath: str = "",
 ) -> None:
