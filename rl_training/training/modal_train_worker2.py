@@ -28,35 +28,39 @@ from typing import Any
 
 import modal
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_PATH = Path(__file__).resolve()
+REPO_ROOT = _SCRIPT_PATH.parents[2] if len(_SCRIPT_PATH.parents) > 2 else Path("/workspace")
 VOLUME_NAME = "auv-rl-worker2-s101"
 RUN_NAME = "inspect_policy_v2_main_sac_dr1_s101"
 
 app = modal.App("auv-rl-worker2-a5")
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
-image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .pip_install(
-        "torch>=2.1.0",
-        "gymnasium>=0.29.0",
-        "stable-baselines3>=2.3.0",
-        "numpy>=1.24.0",
-        "pyyaml>=6.0",
-        "onnx>=1.15.0",
-        "onnxruntime>=1.17.0",
-        "tensorboard>=2.15.0",
-    )
-    .add_local_dir(str(REPO_ROOT / "contracts"), remote_path="/workspace/contracts")
-    .add_local_dir(
-        str(REPO_ROOT / "rl_training" / "envs"),
-        remote_path="/workspace/rl_training/envs",
-    )
-    .add_local_dir(
-        str(REPO_ROOT / "rl_training" / "training"),
-        remote_path="/workspace/rl_training/training",
-    )
+image = modal.Image.debian_slim(python_version="3.11").pip_install(
+    "torch>=2.1.0",
+    "gymnasium>=0.29.0",
+    "stable-baselines3>=2.3.0",
+    "numpy>=1.24.0",
+    "pyyaml>=6.0",
+    "onnx>=1.15.0",
+    "onnxruntime>=1.17.0",
+    "tensorboard>=2.15.0",
 )
+
+if modal.is_local():
+    image = (
+        image.add_local_dir(str(REPO_ROOT / "contracts"), remote_path="/workspace/contracts")
+        .add_local_dir(
+            str(REPO_ROOT / "rl_training" / "envs"),
+            remote_path="/workspace/rl_training/envs",
+            ignore=["__pycache__"],
+        )
+        .add_local_dir(
+            str(REPO_ROOT / "rl_training" / "training"),
+            remote_path="/workspace/rl_training/training",
+            ignore=["__pycache__"],
+        )
+    )
 
 
 def _run_cmd(cmd: list[str], cwd: str) -> None:
@@ -242,3 +246,4 @@ def main(
 
     print("\n[Summary]")
     print(json.dumps(res, indent=2))
+
