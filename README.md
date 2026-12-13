@@ -230,7 +230,16 @@ source install/setup.bash
 
 *(Jika memakai ROS 2 Lyrical, pastikan paket berikut terpasang untuk `auv_control_lowlevel`: `sudo apt install -y ros-lyrical-robot-localization python3-scipy`.)*
 
-### Menjalankan Simulasi Penuh + Camera Preview (4 Terminal)
+### Menjalankan Simulasi Penuh (1 Terminal — Recommended)
+```bash
+# Sesuaikan distro ROS 2 (/opt/ros/humble, /opt/ros/jazzy, atau /opt/ros/lyrical)
+source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+ros2 launch auv_gazebo full_simulation.launch.py
+# (Opsional mode Laut Jawa: tambahkan offshore_physics:=true java_sea_preset:=java_sea_west_monsoon)
+# (Opsional tanpa GUI: tambahkan headless:=true | tanpa target otomatis: publish_target_pose:=false)
+```
+
+### Menjalankan Simulasi Penuh + Camera Preview (4 Terminal Terpisah)
 ```bash
 # Terminal 1 — Gazebo + BlueROV2 Heavy + Camera Preview (pojok kanan atas)
 source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
