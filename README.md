@@ -1,5 +1,7 @@
 # Autonomous Underwater Building & Offshore Structure Inspection Robot (ROS 2 & Gazebo)
 
+**[Video demo proyek di Google Drive](https://drive.google.com/drive/folders/1Ltk3iqD2RwVnjToMw6IXbEYe5oYdwKVh?usp=sharing)** · [Pitch Deck](ppt/Pitch%20Deck.pptx)
+
 Final Project Mata Kuliah Robotika — **Kategori A (Autonomous Navigation)**.
 
 * **Platform Robot:** BlueROV2 Heavy (6-DOF, 8 Thrusters, konfigurasi *over-actuated*)
