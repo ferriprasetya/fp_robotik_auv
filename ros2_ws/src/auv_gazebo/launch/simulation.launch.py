@@ -147,7 +147,7 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
-    if not headless:
+    if not headless and world == "submerged_pier.sdf":
         actions.append(
             Node(
                 package="auv_gazebo",

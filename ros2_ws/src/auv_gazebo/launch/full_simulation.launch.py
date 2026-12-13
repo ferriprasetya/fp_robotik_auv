@@ -2,7 +2,7 @@
 """Single-command full simulation launcher for the underwater inspection stack.
 
 Launches in one ROS 2 invocation:
-  1. auv_gazebo/simulation.launch.py (Gazebo Sim + BlueROV2 Heavy + bridge + currents + waves)
+  1. auv_gazebo/simulation.launch.py (Gazebo Sim + Oil Rig world + BlueROV2 Heavy + dynamic marine life + waves)
   2. auv_control_lowlevel/lowlevel.launch.py (EKF sensor fusion + Thruster Allocator)
   3. auv_perception_baseline/perception_baseline.launch.py (Defect detector + 6-DOF PID+APF)
   4. Optional /target_pose publisher so the AUV immediately navigates to a target standoff pose
@@ -54,19 +54,25 @@ def launch_setup(context, *args, **kwargs):
     perception_share = get_package_share_directory("auv_perception_baseline")
 
     scenario = LaunchConfiguration("scenario").perform(context)
+    world = LaunchConfiguration("world").perform(context)
     headless = LaunchConfiguration("headless").perform(context)
     camera_preview = LaunchConfiguration("camera_preview").perform(context)
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context)
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context)
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context)
+    marine_life = LaunchConfiguration("marine_life").perform(context)
+    marine_life_preset = LaunchConfiguration("marine_life_preset").perform(context)
+    marine_life_seed = LaunchConfiguration("marine_life_seed").perform(context)
     seed = LaunchConfiguration("seed").perform(context)
     nodes_delay = float(LaunchConfiguration("nodes_delay").perform(context))
     publish_target_pose = (
         LaunchConfiguration("publish_target_pose").perform(context).lower() in ("true", "1")
     )
-    target_x = float(LaunchConfiguration("target_x").perform(context))
-    target_y = float(LaunchConfiguration("target_y").perform(context))
-    target_z = float(LaunchConfiguration("target_z").perform(context))
+
+    default_target = ("-15.5", "-9.0", "-6.0") if world == "oil_rig.sdf" else ("1.5", "0.5", "-3.65")
+    target_x = float(LaunchConfiguration("target_x").perform(context) or default_target[0])
+    target_y = float(LaunchConfiguration("target_y").perform(context) or default_target[1])
+    target_z = float(LaunchConfiguration("target_z").perform(context) or default_target[2])
     contract_path = _resolve_contract_path(
         LaunchConfiguration("contract_path").perform(context).strip()
     )
@@ -77,11 +83,15 @@ def launch_setup(context, *args, **kwargs):
         ),
         launch_arguments={
             "scenario": scenario,
+            "world": world,
             "headless": headless,
             "camera_preview": camera_preview,
             "use_sim_time": use_sim_time,
             "offshore_physics": offshore_physics,
             "java_sea_preset": java_sea_preset,
+            "marine_life": marine_life,
+            "marine_life_preset": marine_life_preset,
+            "marine_life_seed": marine_life_seed,
             "seed": seed,
         }.items(),
     )
@@ -138,6 +148,12 @@ def generate_launch_description() -> LaunchDescription:
             description="Current profile scenario: E1, E2, E3, or E4.",
         ),
         DeclareLaunchArgument(
+            "world",
+            default_value="oil_rig.sdf",
+            choices=["oil_rig.sdf", "submerged_pier.sdf"],
+            description="Gazebo world SDF (oil_rig.sdf or submerged_pier.sdf).",
+        ),
+        DeclareLaunchArgument(
             "headless",
             default_value="false",
             description="Set true to run Gazebo server-only without GUI.",
@@ -158,6 +174,21 @@ def generate_launch_description() -> LaunchDescription:
             default_value="",
             description="Optional Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon).",
         ),
+        DeclareLaunchArgument(
+            "marine_life",
+            default_value="true",
+            description="Enable randomized dynamic marine life (fish) obstacles.",
+        ),
+        DeclareLaunchArgument(
+            "marine_life_preset",
+            default_value="standard",
+            description="Marine life preset: decorative, standard, stress_test, or controlled_encounter.",
+        ),
+        DeclareLaunchArgument(
+            "marine_life_seed",
+            default_value="-1",
+            description="Optional seed override for marine life RNG (-1 uses preset default).",
+        ),
         DeclareLaunchArgument("seed", default_value="1"),
         DeclareLaunchArgument(
             "contract_path",
@@ -174,9 +205,8 @@ def generate_launch_description() -> LaunchDescription:
             default_value="true",
             description="Publish a continuous /target_pose command so the AUV moves automatically.",
         ),
-        DeclareLaunchArgument("target_x", default_value="1.5"),
-        DeclareLaunchArgument("target_y", default_value="0.5"),
-        DeclareLaunchArgument("target_z", default_value="-3.65"),
+        DeclareLaunchArgument("target_x", default_value=""),
+        DeclareLaunchArgument("target_y", default_value=""),
+        DeclareLaunchArgument("target_z", default_value=""),
         OpaqueFunction(function=launch_setup),
     ])
-

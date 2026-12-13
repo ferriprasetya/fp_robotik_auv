@@ -232,9 +232,11 @@ source install/setup.bash
 
 ### Menjalankan Simulasi Penuh (1 Terminal — Recommended)
 ```bash
+# Default: world oil_rig.sdf + ikan dinamis (marine_life:=true) + GUI + Camera Preview
 # Sesuaikan distro ROS 2 (/opt/ros/humble, /opt/ros/jazzy, atau /opt/ros/lyrical)
 source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
 ros2 launch auv_gazebo full_simulation.launch.py
+# (Opsional ganti world: world:=submerged_pier.sdf | matikan ikan: marine_life:=false)
 # (Opsional mode Laut Jawa: tambahkan offshore_physics:=true java_sea_preset:=java_sea_west_monsoon)
 # (Opsional tanpa GUI: tambahkan headless:=true | tanpa target otomatis: publish_target_pose:=false)
 ```
