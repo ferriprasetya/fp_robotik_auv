@@ -47,7 +47,10 @@ def launch_setup(context, *args, **kwargs):
     if scenario not in scenarios:
         raise RuntimeError(f"Unknown scenario {scenario!r}; choose one of {', '.join(scenarios)}")
     scenario_config = scenarios[scenario]
-    world_path = os.path.join(gazebo_share, "worlds", "submerged_pier.sdf")
+    world = LaunchConfiguration("world").perform(context)
+    world_path = os.path.join(gazebo_share, "worlds", world)
+    # Face Crack_03 on the west leg of the rig, looking along +X.
+    spawn = ("-17", "-9", "-6") if world == "oil_rig.sdf" else ("0.95", "0.0", "-3.65")
     bridge_path = os.path.join(gazebo_share, "config", "ros_gz_bridge.yaml")
     spawn_launch = os.path.join(description_share, "launch", "spawn_robot.launch.py")
 
@@ -65,9 +68,9 @@ def launch_setup(context, *args, **kwargs):
         "world": world_path,
         "bridge_config": bridge_path,
         "use_sim_time": str(use_sim_time).lower(),
-        "spawn_x": LaunchConfiguration("spawn_x").perform(context),
-        "spawn_y": LaunchConfiguration("spawn_y").perform(context),
-        "spawn_z": LaunchConfiguration("spawn_z").perform(context),
+        "spawn_x": LaunchConfiguration("spawn_x").perform(context) or spawn[0],
+        "spawn_y": LaunchConfiguration("spawn_y").perform(context) or spawn[1],
+        "spawn_z": LaunchConfiguration("spawn_z").perform(context) or spawn[2],
         "spawn_yaw": LaunchConfiguration("spawn_yaw").perform(context),
         "spawn_delay": LaunchConfiguration("spawn_delay").perform(context),
     }
@@ -124,6 +127,8 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("scenario", default_value="E1", description="E1 calm, E2 constant, E3 dynamic, or E4 dynamic ablation profile."),
+        DeclareLaunchArgument("world", default_value="submerged_pier.sdf",
+                              choices=["submerged_pier.sdf", "oil_rig.sdf"]),
         DeclareLaunchArgument("headless", default_value="true", description="Use Gazebo server-only mode."),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("offshore_physics", default_value="false", description="Enable DAVE stratified current, Gauss-Markov turbulence, and 3D orbital waves."),
@@ -131,9 +136,9 @@ def generate_launch_description():
         DeclareLaunchArgument("camera_preview", default_value="true", description="Show top-right front-camera POV box in Gazebo GUI."),
         DeclareLaunchArgument("seed", default_value="1", description="Seed for reproducible E3/E4 current profile."),
         DeclareLaunchArgument("trial_id", default_value="trial_001"),
-        DeclareLaunchArgument("spawn_x", default_value="0.95"),
-        DeclareLaunchArgument("spawn_y", default_value="0.0"),
-        DeclareLaunchArgument("spawn_z", default_value="-3.65"),
+        DeclareLaunchArgument("spawn_x", default_value=""),
+        DeclareLaunchArgument("spawn_y", default_value=""),
+        DeclareLaunchArgument("spawn_z", default_value=""),
         DeclareLaunchArgument("spawn_yaw", default_value="0.0", description="Initial robot yaw in radians."),
         DeclareLaunchArgument("spawn_delay", default_value="3.0"),
         DeclareLaunchArgument("current_log", default_value="auto", description="CSV output path, or auto for a file named by scenario/trial/seed."),
