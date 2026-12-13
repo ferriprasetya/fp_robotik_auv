@@ -132,6 +132,12 @@ presets:
     min_despawn_distance_from_robot: 6.8
     use_object_pooling: true
     update_rate_hz: 15.0
+    oil_rig:
+      initial_active_count: 5
+      max_active_entities: 10
+      spawn_interval_min: 6.0
+      spawn_interval_max: 14.0
+      exterior_route_probability: 0.85
 
   stress_test:
     enabled: true
