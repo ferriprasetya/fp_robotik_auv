@@ -7,9 +7,9 @@
         <cast_shadows>false</cast_shadows>
         <geometry>
           <mesh>
-            <uri>model://coast_waves/meshes/waterlow.dae</uri>
-            <!-- waterlow.dae is 6000 x 6000 m; scale 0.008 -> 48 x 48 m over the 30 x 30 m inspection site -->
-            <scale>0.008 0.008 0.008</scale>
+            <uri>model://coast_waves/meshes/water_surface.glb</uri>
+            <!-- 48 x 48 m low-relief surface over the 30 x 30 m inspection site -->
+            <scale>1 1 1</scale>
           </mesh>
         </geometry>
         <material>

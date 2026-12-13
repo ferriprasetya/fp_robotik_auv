@@ -50,11 +50,14 @@
       <link name="ground">
         <collision name="sediment_collision"><geometry><box><size>30 30 0.4</size></box></geometry></collision>
         <visual name="sediment_visual">
-          <geometry><box><size>30 30 0.4</size></box></geometry>
-          <material><ambient>0.24 0.22 0.16 1</ambient><diffuse>0.34 0.31 0.22 1</diffuse><specular>0.03 0.03 0.02 1</specular><pbr><metal><roughness>0.96</roughness></metal></pbr></material>
+          <pose>0 0 0.2 0 0 0</pose>
+          <geometry><mesh><uri>model://seabed_ground/meshes/seabed_ground.glb</uri></mesh></geometry>
         </visual>
       </link>
     </model>
+
+    <!-- Replaced in the build tree by a newly randomized set of coral models. -->
+    <!-- GENERATED_CORAL_MODELS -->
 
     <!-- Water surface at z=0 using Coast Waves mesh & PBR wave normal map. -->
     <include><uri>model://coast_waves</uri><name>coast_waves</name><pose>0 0 0 0 0 0</pose></include>
