@@ -219,12 +219,41 @@ Repository disusun berbasis modul/package agar tiap anggota bekerja paralel tanp
 
 ## 8. Quickstart
 
-### Build ROS 2 Workspace (ROS 2 Humble)
+### Build ROS 2 Workspace (ROS 2 Humble / Jazzy / Lyrical)
 ```bash
-source /opt/ros/humble/setup.bash
+# Sesuaikan distro ROS 2 (/opt/ros/humble, /opt/ros/jazzy, atau /opt/ros/lyrical)
+source /opt/ros/lyrical/setup.bash
 cd ros2_ws
 colcon build --symlink-install
 source install/setup.bash
+```
+
+*(Jika memakai ROS 2 Lyrical, pastikan paket berikut terpasang untuk `auv_control_lowlevel`: `sudo apt install -y ros-lyrical-robot-localization python3-scipy`.)*
+
+### Menjalankan Simulasi Penuh + Camera Preview (4 Terminal)
+```bash
+# Terminal 1 — Gazebo + BlueROV2 Heavy + Camera Preview (pojok kanan atas)
+source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
+ros2 launch auv_gazebo simulation.launch.py scenario:=E1 headless:=false camera_preview:=true
+# (Opsional mode Laut Jawa: tambahkan offshore_physics:=true java_sea_preset:=java_sea_west_monsoon)
+
+# Terminal 2 — EKF Sensor Fusion + Thruster Allocator (Anggota 3)
+source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
+ros2 launch auv_control_lowlevel lowlevel.launch.py contract_path:="$(pwd)/contracts/hydrodynamics_params.yaml"
+
+# Terminal 3 — Defect Detector (CNN ONNX) + Baseline 6-DOF PID+APF (Anggota 4)
+source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
+ros2 launch auv_perception_baseline perception_baseline.launch.py use_sim_time:=true
+
+# Terminal 4 — Kirim Target Pose agar robot bergerak (atau jalankan mission_planner_node A7)
+source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
+ros2 topic pub -r 10 /target_pose geometry_msgs/msg/PoseStamped "{header: {frame_id: 'odom'}, pose: {position: {x: 1.5, y: 0.5, z: -3.65}, orientation: {w: 1.0}}}"
+```
+
+### Demo Visual Ombak Laut Jawa + Camera Preview Orbit
+```bash
+source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
+ros2 launch auv_gazebo java_sea_visual_demo.launch.py java_sea_preset:=java_sea_west_monsoon headless:=false
 ```
 
 ### Setup Python Environment (Offline RL Training)
