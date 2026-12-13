@@ -43,7 +43,12 @@ flowchart LR
 | `scripts/thruster_channel_probe.py` | Pulse T1–T8 satu per satu dan merekam ringkasan respons DVL |
 | `scripts/generate_defect_meshes.py`, `generate_defect_textures.py` | Generator geometri defect dan tekstur material lokal |
 | `scripts/generate_sdnet_underwater_textures.py` | Mengubah foto retak SDNET2018 menjadi tekstur cyan dengan haze, red-channel absorption, blur ringan, lampu ROV, dan partikel halus |
+| `models/soft_coral_set/meshes/` | 24 mesh karang GLB terpisah, diekspor dari `soft_coral_set.glb` yang disediakan di root project |
+| `models/seabed_ground/meshes/seabed_ground.glb` | Permukaan pasir 30 × 30 m dengan relief rendah dan material pasir bertekstur |
+| `scripts/generate_coral_environment.py` | Membuat 160 instance karang dalam gugus yang tersebar, dengan variasi aset, skala, dan rotasi baru di setiap build |
 | `test/test_environment_contract.py` | Tes kontrak file, bridge, asset, konfigurasi, dan reproducibility |
+
+Build `auv_gazebo` membuat layout 160 karang acak dan memasang world hasilnya di `install/auv_gazebo/share/auv_gazebo/worlds/submerged_pier.sdf`. Layout baru dipilih pada setiap build. Untuk membuat layout tetap saat menjalankan generator langsung, gunakan `--seed <angka>`; area pendekatan ke pier dan posisi awal ROV dibiarkan kosong. Karang adalah visual tanpa collision, sedangkan collision seabed tetap berupa slab datar agar fisika robot stabil.
 
 ## Koordinat dan layout
 

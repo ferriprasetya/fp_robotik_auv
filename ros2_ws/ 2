@@ -1,0 +1,34 @@
+[INFO] [launch]: All log files can be found below /home/acer/.ros/log/2026-12-13-15-07-55-521259-LAPTOP-UG27OOBV-448
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [gz-1]: process started with pid [454]
+[INFO] [robot_state_publisher-2]: process started with pid [455]
+[INFO] [current_disturbance_node.py-3]: process started with pid [456]
+[INFO] [dvl_stamp_relay.py-4]: process started with pid [457]
+[INFO] [robot_response_recorder.py-5]: process started with pid [458]
+[robot_state_publisher-2] [INFO] [1797149279.014131525] [robot_state_publisher]: Robot initialized
+[INFO] [create-6]: process started with pid [510]
+[create-6] [INFO] [1797149282.021497018] [ros_gz_sim]: Requesting list of world names.
+[INFO] [parameter_bridge-7]: process started with pid [543]
+[robot_response_recorder.py-5] [INFO] [1797149282.256825626] [robot_response_recorder]: Recording /dvl/vel to /home/acer/.ros/auv_gazebo/E1_manual_smoke_seed_1_robot_response.csv
+[create-6] [INFO] [1797149282.746464398] [ros_gz_sim]: Entity creation successful.
+[current_disturbance_node.py-3] [INFO] [1797149282.811779062] [current_disturbance]: Current scenario E1 [baseline], seed 1, trial manual_smoke
+[INFO] [create-6]: process has finished cleanly [pid 510]
+[gz-1] [1;33mWarning [Utils.cc:132][0m [/sdf/model[@name="bluerov2_heavy"]/link[@name="base_link"]/sensor[@name="imu_sensor"]/gz_frame_id:/mnt/c/SEMESTER 5/Robotik/fp_robotik_auv/ros2_ws/install/auv_description/share/auv_description/urdf/bluerov2_heavy.sdf:L71]: XML Element[gz_frame_id], child of element[sensor], not defined in SDF. Copying[gz_frame_id] as children of [sensor].
+[gz-1] [1;33mWarning [Utils.cc:132][0m [/sdf/model[@name="bluerov2_heavy"]/link[@name="base_link"]/sensor[@name="camera_sensor"]/gz_frame_id:/mnt/c/SEMESTER 5/Robotik/fp_robotik_auv/ros2_ws/install/auv_description/share/auv_description/urdf/bluerov2_heavy.sdf:L93]: XML Element[gz_frame_id], child of element[sensor], not defined in SDF. Copying[gz_frame_id] as children of [sensor].
+[gz-1] [1;33mWarning [Utils.cc:132][0m [/sdf/model[@name="bluerov2_heavy"]/link[@name="base_link"]/sensor[@name="sonar_sensor"]/gz_frame_id:/mnt/c/SEMESTER 5/Robotik/fp_robotik_auv/ros2_ws/install/auv_description/share/auv_description/urdf/bluerov2_heavy.sdf:L116]: XML Element[gz_frame_id], child of element[sensor], not defined in SDF. Copying[gz_frame_id] as children of [sensor].
+[parameter_bridge-7] [INFO] [1797149285.026522743] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/clock (gz.msgs.Clock) -> /clock (rosgraph_msgs/msg/Clock)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.056200064] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/bluerov2/imu (gz.msgs.IMU) -> /imu/data (sensor_msgs/msg/Imu)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.143515378] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/bluerov2/dvl/velocity (gz.msgs.TwistWithCovariance) -> /dvl/vel_raw (geometry_msgs/msg/TwistWithCovarianceStamped)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.146317329] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/environment/ocean_current (geometry_msgs/msg/Vector3) -> /model/bluerov2_heavy/ocean_current (gz.msgs.Vector3d)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.149981948] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/bluerov2/depth/pressure (gz.msgs.FluidPressure) -> /depth (sensor_msgs/msg/FluidPressure)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.152035884] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/bluerov2/camera/image (gz.msgs.Image) -> /cam/rgb (sensor_msgs/msg/Image)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.154518182] [ros_gz_bridge]: Creating GZ->ROS Bridge: [/bluerov2/sonar/points (gz.msgs.PointCloudPacked) -> /sonar (sensor_msgs/msg/PointCloud2)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.157199823] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_1 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_1_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.159762316] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_2 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_2_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.162037175] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_3 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_3_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.164045423] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_4 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_4_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.165482490] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_5 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_5_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.166868358] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_6 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_6_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.169057803] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_7 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_7_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149285.171901699] [ros_gz_bridge]: Creating ROS->GZ Bridge: [/thrusters/cmd_8 (std_msgs/msg/Float64) -> /model/bluerov2_heavy/joint/thruster_8_joint/cmd_thrust (gz.msgs.Double)] (Lazy 0)
+[parameter_bridge-7] [INFO] [1797149291.123593348] [ros_gz_bridge]: Passing message from ROS geometry_msgs/msg/Vector3 to Gazebo gz.msgs.Vector3d (showing msg only once per type)
