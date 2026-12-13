@@ -52,9 +52,15 @@ def launch_setup(context, *args, **kwargs):
     gazebo_share = get_package_share_directory("auv_gazebo")
     lowlevel_share = get_package_share_directory("auv_control_lowlevel")
     perception_share = get_package_share_directory("auv_perception_baseline")
+    autonomy_share = get_package_share_directory("auv_autonomy")
 
     scenario = LaunchConfiguration("scenario").perform(context)
     world = LaunchConfiguration("world").perform(context)
+    controller = LaunchConfiguration("controller").perform(context).strip().lower()
+    policy_model = LaunchConfiguration("policy_model").perform(context).strip()
+    enable_autonomy = (
+        LaunchConfiguration("enable_autonomy").perform(context).lower() in ("true", "1")
+    )
     headless = LaunchConfiguration("headless").perform(context)
     camera_preview = LaunchConfiguration("camera_preview").perform(context)
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context)
@@ -106,18 +112,37 @@ def launch_setup(context, *args, **kwargs):
         }.items(),
     )
 
+    enable_pid = "true" if (controller == "pid" or not enable_autonomy) else "false"
+    world_mode = "oil_rig" if world == "oil_rig.sdf" else "submerged_pier"
+
     perception_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(perception_share, "launch", "perception_baseline.launch.py")
         ),
         launch_arguments={
             "use_sim_time": use_sim_time,
+            "enable_pid": enable_pid,
         }.items(),
     )
 
     delayed_actions = [lowlevel_launch, perception_launch]
 
-    if publish_target_pose:
+    if enable_autonomy:
+        autonomy_launch = IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(autonomy_share, "launch", "autonomy.launch.py")
+            ),
+            launch_arguments={
+                "use_sim_time": use_sim_time,
+                "controller": controller,
+                "world_mode": world_mode,
+                "policy_model": policy_model,
+                "contract_path": contract_path,
+                "enable_lidar": "true" if world_mode == "oil_rig" else "false",
+            }.items(),
+        )
+        delayed_actions.append(autonomy_launch)
+    elif publish_target_pose:
         target_msg = (
             f"{{header: {{frame_id: 'odom'}}, "
             f"pose: {{position: {{x: {target_x}, y: {target_y}, z: {target_z}}}, "
@@ -152,6 +177,22 @@ def generate_launch_description() -> LaunchDescription:
             default_value="oil_rig.sdf",
             choices=["oil_rig.sdf", "submerged_pier.sdf"],
             description="Gazebo world SDF (oil_rig.sdf or submerged_pier.sdf).",
+        ),
+        DeclareLaunchArgument(
+            "controller",
+            default_value="rl",
+            choices=["rl", "pid"],
+            description="High-level controller: rl (ONNX policy) or pid (baseline_pid_node).",
+        ),
+        DeclareLaunchArgument(
+            "policy_model",
+            default_value="inspect_policy.onnx",
+            description="ONNX policy filename in auv_autonomy/models/ or absolute path (when controller:=rl).",
+        ),
+        DeclareLaunchArgument(
+            "enable_autonomy",
+            default_value="true",
+            description="Launch Layer 3 auv_autonomy stack (mission_planner + RL/PID switch).",
         ),
         DeclareLaunchArgument(
             "headless",
