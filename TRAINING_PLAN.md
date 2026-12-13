@@ -161,7 +161,7 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | **RL Worker 3** | **Anggota 1** | Spesialis Celah Pipa (*Tight Pipe-Gap / Bracing*, **SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 4** | **Anggota 2** | Robustness Gelombang & Marine Life Stress (**SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (Seed `42` & `101`, CPU `--n-envs 8`) | `best_model.zip` → `inspect_policy_ppo.onnx` | `PENDING` | - |
-| **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | `inspect_policy_nodr.onnx`, 6 metrik, video | `PENDING` | - |
+| **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | [`inspect_policy_nodr.onnx`](./ros2_ws/src/auv_autonomy/models/inspect_policy_nodr.onnx), `evaluate_bag.py` (6 metrik), `inspection_monitor.rviz` | `DONE` | `1M steps Kaggle GPU; eval_no_dr=+428.59 (SR 40%), eval_dr=+381.07 (SR 40%), ONNX 40-dim OK; 4/4 pytest PASS` |
 | **RL Worker 7** | **Anggota 7** | Main **SAC** (Seed `202`, `--dr`) | [`inspect_policy_s202.onnx`](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202.onnx) | `DONE` | 1,2 juta langkah kumulatif; reward evaluasi terbaik +532,53 (3/5 misi berhasil) |
 | **Autonomy** | **Anggota 7** | Implementasi `auv_autonomy` (FSM 5s + ONNX + switch RL/PID) | Node ROS 2 aktif di `full_simulation` | `PENDING` | - |
 

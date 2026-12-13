@@ -1,0 +1,31 @@
+{
+  "model": "inspect_policy_nodr.onnx",
+  "eval_no_dr": {
+    "model_path": "ros2_ws/src/auv_autonomy/models/inspect_policy_nodr.onnx",
+    "config_path": "rl_training/training/configs/v2_nodr.yaml",
+    "enable_dr": false,
+    "n_episodes": 20,
+    "mean_reward": 428.59,
+    "std_reward": 320.037,
+    "mean_episode_length": 884.9,
+    "success_rate": 0.4,
+    "collision_rate": 0.2,
+    "structure_collision_rate": 0.05,
+    "fish_collision_rate": 0.15,
+    "station_keeping_rmse_m": 0.4964
+  },
+  "eval_with_dr": {
+    "model_path": "ros2_ws/src/auv_autonomy/models/inspect_policy_nodr.onnx",
+    "config_path": "rl_training/training/configs/v2_nodr.yaml",
+    "enable_dr": true,
+    "n_episodes": 20,
+    "mean_reward": 381.068,
+    "std_reward": 263.571,
+    "mean_episode_length": 829.0,
+    "success_rate": 0.4,
+    "collision_rate": 0.25,
+    "structure_collision_rate": 0.25,
+    "fish_collision_rate": 0.0,
+    "station_keeping_rmse_m": 0.99189
+  }
+}
