@@ -73,6 +73,8 @@ Seluruh checklist Fase 0 sudah selesai diimplementasikan dan terverifikasi (`che
 | **Worker 6** | **Anggota 8** | **Ablation E4 — Without DR** | **SAC** | `42` | `--no-dr` | Menghasilkan `inspect_policy_nodr.onnx` untuk E4 (dijalankan sambil coding `evaluate_bag.py`) | CPU / GPU |
 | **Worker 7** *(Opsional)* | **Anggota 7** *(atau estafet Anggota 1/3)* | **Main Policy — Seed 3 / Ablation No-Fish** | **SAC** | `202` | `--dr` | Melengkapi 3 random seeds Main SAC *(prioritas utama Anggota 7 tetap menyelesaikan `auv_autonomy`)* | CPU / GPU |
 
+> **Worker 5** menggunakan Kaggle GPU T4 untuk kedua seed dari awal. Perintah CPU di bawah tetap menjadi referensi konfigurasi awal. Simulasi 8 environment berjalan pada CPU, sedangkan PPO memakai satu perangkat CUDA. Checkpoint CPU lokal seed 42 tidak disertakan dalam perbandingan GPU.
+
 ### 4.3 Perintah Eksekusi Siap Pakai ([train.py](./rl_training/training/train.py))
 ```bash
 git pull origin main
@@ -160,6 +162,6 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | **RL Worker 2** | **Anggota 5** | Main **SAC** (Seed `101`, `--dr`) | `best_model.zip` (multi-seed) | `PENDING` | - |
 | **RL Worker 3** | **Anggota 1** | Spesialis Celah Pipa (*Tight Pipe-Gap / Bracing*, **SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 4** | **Anggota 2** | Robustness Gelombang & Marine Life Stress (**SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
-| **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (Seed `42` & `101`, CPU `--n-envs 8`) | `best_model.zip` → `inspect_policy_ppo.onnx` | `PENDING` | - |
+| **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (seed `42` & `101`, 8 env) | `best_model.zip` → `inspect_policy_ppo.onnx` | Training selesai di [Kaggle v3](https://www.kaggle.com/code/naufaliadl/auv-worker-5-ppo-gpu-seeds-42-and-101?scriptVersionId=382245332), menunggu evaluasi Anggota 6 | [Hasil DR 90% dan 95%](evaluation/results/anggota_3/README.md) |
 | **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | `inspect_policy_nodr.onnx`, 6 metrik, video | `PENDING` | - |
 | **Autonomy (+ RL W7)** | **Anggota 7** | Implementasi `auv_autonomy` (FSM 5s + ONNX + switch RL/PID) *(+ opsional SAC Seed `202`)* | Node ROS 2 aktif di `full_simulation` | `PENDING` | - |
