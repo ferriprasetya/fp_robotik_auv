@@ -4,6 +4,8 @@ import QtQuick.Layouts 1.3
 
 Item {
   id: root
+  // gz-gui8 (Humble/Jazzy + Harmonic) exposes `PidLidarMonitor`, while gz-gui10 (Lyrical/Jetty) uses `_PidLidarMonitor`.
+  readonly property var monitor: (typeof _PidLidarMonitor !== "undefined") ? _PidLidarMonitor : PidLidarMonitor
   implicitWidth: 520
   implicitHeight: 260
   Layout.minimumWidth: 460
@@ -70,11 +72,11 @@ Item {
               ctx.lineTo(w, h * 0.5)
               ctx.stroke()
 
-              var ex = _PidLidarMonitor.errXHistory
-              var ey = _PidLidarMonitor.errYHistory
-              var ez = _PidLidarMonitor.errZHistory
-              var apf = _PidLidarMonitor.apfNormHistory
-              var wr = _PidLidarMonitor.wrenchNormHistory
+              var ex = root.monitor.errXHistory
+              var ey = root.monitor.errYHistory
+              var ez = root.monitor.errZHistory
+              var apf = root.monitor.apfNormHistory
+              var wr = root.monitor.wrenchNormHistory
 
               // Auto-scale error axis down to 0.15 m so small steady-state oscillations are clearly visible
               var errScale = 0.15
@@ -116,11 +118,11 @@ Item {
           }
 
           Text {
-            text: "eX:" + _PidLidarMonitor.lastErrX.toFixed(2)
-                + " eY:" + _PidLidarMonitor.lastErrY.toFixed(2)
-                + " eZ:" + _PidLidarMonitor.lastErrZ.toFixed(2)
-                + " | W:" + _PidLidarMonitor.lastWrenchNorm.toFixed(1)
-                + " APF:" + _PidLidarMonitor.lastApfNorm.toFixed(1) + "N"
+            text: "eX:" + root.monitor.lastErrX.toFixed(2)
+                + " eY:" + root.monitor.lastErrY.toFixed(2)
+                + " eZ:" + root.monitor.lastErrZ.toFixed(2)
+                + " | W:" + root.monitor.lastWrenchNorm.toFixed(1)
+                + " APF:" + root.monitor.lastApfNorm.toFixed(1) + "N"
             color: "#e0f7fa"
             font.pixelSize: 10
           }
@@ -142,8 +144,8 @@ Item {
           spacing: 3
 
           Text {
-            text: "LiDAR 360° (min: " + _PidLidarMonitor.minLidarDist.toFixed(2) + " m)"
-            color: _PidLidarMonitor.minLidarDist < 1.2 ? "#ff5252" : "#81d4fa"
+            text: "LiDAR 360° (min: " + root.monitor.minLidarDist.toFixed(2) + " m)"
+            color: root.monitor.minLidarDist < 1.2 ? "#ff5252" : "#81d4fa"
             font.pixelSize: 11
             font.bold: true
           }
@@ -163,7 +165,7 @@ Item {
               var cx = w * 0.5
               var cy = h * 0.5
               var maxR = Math.min(w, h) * 0.45
-              var rangeMax = _PidLidarMonitor.lidarMaxRange
+              var rangeMax = root.monitor.lidarMaxRange
 
               function drawRing(meters, color) {
                 var rr = (meters / rangeMax) * maxR
@@ -184,9 +186,9 @@ Item {
               ctx.arc(cx, cy, 3.5, 0, 2 * Math.PI)
               ctx.fill()
 
-              var ranges = _PidLidarMonitor.lidarRanges
-              var aMin = _PidLidarMonitor.lidarAngleMin
-              var aStep = _PidLidarMonitor.lidarAngleStep
+              var ranges = root.monitor.lidarRanges
+              var aMin = root.monitor.lidarAngleMin
+              var aStep = root.monitor.lidarAngleStep
               if (ranges && ranges.length > 0) {
                 for (var i = 0; i < ranges.length; i++) {
                   var r = ranges[i]
@@ -219,9 +221,9 @@ Item {
         anchors.rightMargin: 8
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        text: "Defect: " + _PidLidarMonitor.latestDefectText
-        color: _PidLidarMonitor.latestDefectText.indexOf("CRACK") >= 0 ? "#ff8a80" :
-               (_PidLidarMonitor.latestDefectText.indexOf("CORROSION") >= 0 ? "#ffd180" : "#b2ebf2")
+        text: "Defect: " + root.monitor.latestDefectText
+        color: root.monitor.latestDefectText.indexOf("CRACK") >= 0 ? "#ff8a80" :
+               (root.monitor.latestDefectText.indexOf("CORROSION") >= 0 ? "#ffd180" : "#b2ebf2")
         font.pixelSize: 10
         font.bold: true
       }
