@@ -12,7 +12,7 @@ Publishes:
 from dataclasses import dataclass, field
 from typing import Optional, Sequence, Tuple
 
-from geometry_msgs.msg import PoseStamped, WrenchStamped
+from geometry_msgs.msg import PoseStamped, Vector3, WrenchStamped
 from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
@@ -160,14 +160,19 @@ class PidApfController:
     """Stateful 6-DOF body-frame PID + APF controller."""
 
     def __init__(self, config: Optional[PidApfConfig] = None) -> None:
+        super().__init__() if False else None
         self.cfg = config or PidApfConfig()
         self._integral = np.zeros(6, dtype=np.float64)
         self._prev_error: Optional[np.ndarray] = None
+        self.last_pos_error_body = np.zeros(3, dtype=np.float64)
+        self.last_apf_force = np.zeros(3, dtype=np.float64)
 
     def reset(self) -> None:
         """Reset integrator and derivative memory (used on timeout/fail-safe)."""
         self._integral.fill(0.0)
         self._prev_error = None
+        self.last_pos_error_body.fill(0.0)
+        self.last_apf_force.fill(0.0)
 
     def compute_wrench(
         self,
@@ -217,6 +222,8 @@ class PidApfController:
             + self.cfg.ki * candidate
             + self.cfg.kd * derivative
         )
+        self.last_pos_error_body = pos_err_body.copy()
+        apf_force = np.zeros(3, dtype=np.float64)
 
         # Freeze only axes where integration would drive saturation further.
         blocked = (np.abs(wrench) > self.cfg.wrench_limits) & (wrench * error > 0)
@@ -246,7 +253,7 @@ class PidApfController:
                 combined_pts = np.vstack(obstacle_chunks)
                 effective_min = min(self.cfg.sonar_min_range, self.cfg.lidar_min_range)
                 effective_max = max(self.cfg.sonar_max_range, self.cfg.lidar_max_range)
-                wrench[:3] += compute_apf_repulsion(
+                apf_force = compute_apf_repulsion(
                     combined_pts,
                     safe_distance=self.cfg.apf_safe_distance,
                     repulsive_gain=self.cfg.apf_repulsive_gain,
@@ -255,7 +262,9 @@ class PidApfController:
                     max_range=effective_max,
                     sonar_offset=None,
                 )
+                wrench[:3] += apf_force
 
+        self.last_apf_force = apf_force
         return np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
 
 
@@ -355,6 +364,9 @@ class BaselinePidNode(Node):
         self.create_subscription(PointCloud2, lidar_topic, self._on_lidar, qos_profile_sensor_data)
         self.create_subscription(PoseStamped, target_topic, self._on_target, 10)
         self.wrench_pub = self.create_publisher(WrenchStamped, cmd_topic, 10)
+        self.pid_error_pub = self.create_publisher(Vector3, '/pid/error', 10)
+        self.pid_apf_pub = self.create_publisher(Vector3, '/pid/apf_force', 10)
+        self.pid_wrench_pub = self.create_publisher(Vector3, '/pid/wrench', 10)
 
         self.create_timer(self.control_dt, self._control_step)
         self.get_logger().info(
@@ -454,6 +466,12 @@ class BaselinePidNode(Node):
         out.wrench.torque.y = float(wrench[4])
         out.wrench.torque.z = float(wrench[5])
         self.wrench_pub.publish(out)
+
+        err = self.controller.last_pos_error_body
+        apf = self.controller.last_apf_force
+        self.pid_error_pub.publish(Vector3(x=float(err[0]), y=float(err[1]), z=float(err[2])))
+        self.pid_apf_pub.publish(Vector3(x=float(apf[0]), y=float(apf[1]), z=float(apf[2])))
+        self.pid_wrench_pub.publish(Vector3(x=float(wrench[0]), y=float(wrench[1]), z=float(wrench[2])))
 
 
 def main(args=None) -> None:
