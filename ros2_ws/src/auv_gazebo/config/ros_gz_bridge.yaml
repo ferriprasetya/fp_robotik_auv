@@ -87,6 +87,12 @@
   gz_type_name: "gz.msgs.StringMsg"
   direction: ROS_TO_GZ
 
+- ros_topic_name: "/inspect_surface/snapshot"
+  gz_topic_name: "/bluerov2/inspect_snapshot"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: ROS_TO_GZ
+
 # --- 8 Thrusters Actuation (ROS 2 -> Gazebo) ---
 - ros_topic_name: "/thrusters/cmd_1"
   gz_topic_name: "/model/bluerov2_heavy/joint/thruster_1_joint/cmd_thrust"

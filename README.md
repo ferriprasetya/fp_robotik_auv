@@ -281,3 +281,10 @@ pip install -r requirements.txt
 
 - **Copernicus Marine Service:** [https://data.marine.copernicus.eu/](https://data.marine.copernicus.eu/)
   - Produk Fisika Laut (`GLOBAL_MULTIYEAR_PHY_001_030` / GLORYS12V1): digunakan sebagai acuan profil arus laut (`uo`, `vo`), suhu (`thetao`), dan salinitas (`so`) lintas kedalaman untuk skenario simulasi lepas pantai Laut Jawa.
+
+---
+
+## 10. Dataset Deteksi Kerusakan Oil Rig (Multimodal RGB + 360° LiDAR)
+
+- **Kaggle Dataset (Public):** [https://www.kaggle.com/datasets/melekbengi/auv-oil-rig-multimodal-corrosion-dataset](https://www.kaggle.com/datasets/melekbengi/auv-oil-rig-multimodal-corrosion-dataset)
+  - Berisi **600 sampel multimodal tersinkronisasi** dari kamera depan `bluerov2_heavy` (`/cam/rgb`, `640×480`) dan point cloud LiDAR 360° (`/lidar/points`, `.npz` + fitur spasial di `manifest.csv`) untuk 2 kelas (`none`: 300, `corrosion`: 300).
