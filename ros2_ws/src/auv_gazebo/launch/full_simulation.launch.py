@@ -97,6 +97,9 @@ def launch_setup(context, *args, **kwargs):
             "marine_life_preset": marine_life_preset,
             "marine_life_seed": marine_life_seed,
             "seed": seed,
+            "spawn_x": LaunchConfiguration("spawn_x").perform(context),
+            "spawn_y": LaunchConfiguration("spawn_y").perform(context),
+            "spawn_z": LaunchConfiguration("spawn_z").perform(context),
         }.items(),
     )
 
@@ -239,5 +242,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("target_x", default_value=""),
         DeclareLaunchArgument("target_y", default_value=""),
         DeclareLaunchArgument("target_z", default_value=""),
+        DeclareLaunchArgument("spawn_x", default_value=""),
+        DeclareLaunchArgument("spawn_y", default_value=""),
+        DeclareLaunchArgument("spawn_z", default_value=""),
         OpaqueFunction(function=launch_setup),
     ])
