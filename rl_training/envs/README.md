@@ -1,9 +1,13 @@
 # `rl_training/envs` — PIC: Anggota 5
 
-## Tugas Utama (T2.5)
-1. Implementasi dinamika Fossen 6-DOF ($M\dot{\nu} + C(\nu)\nu + D(\nu)\nu + g(\eta) = \tau$) di `submerged_inspect_env.py` dengan memuat parameter dari `contracts/hydrodynamics_params.yaml`.
-2. Implementasi *raycasting* pilar 3D ($3\text{ elevation} \times 5\text{ azimuth} = 15$ sektor) dan *Domain Randomization* (arus lateral acak $0\text{--}0.6\text{ m/s}$, variasi *drag*, *sensor noise*).
-3. Verifikasi dengan `stable_baselines3.common.env_checker.check_env()` dan benchmark kecepatan $> 1000$ FPS.
+## Tugas Utama (T2.5 & Fase 0 Locked Env)
+1. Implementasi dinamika Fossen 6-DOF ($M\dot{\nu} + C(\nu)\nu + D(\nu)\nu + g(\eta) = \tau$) di `submerged_inspect_env.py` dengan memuat parameter dari `contracts/hydrodynamics_params.yaml` dan profil Laut Jawa dari `contracts/java_sea_env_profile.json`.
+2. Mendukung dua mode world:
+   * **Locked v2 (`world_mode="oil_rig"`, default untuk Training Paralel):** $O_t \in \mathbb{R}^{40}$ (target relatif, heading error, vel/yaw rate, 15 sektor sonar depan `6.0 m`, **16 sektor LiDAR 360° `12.0 m`**), geometri multi-pipa *oil rig* (8 kaki miring, *horizontal framing*, *X-bracing*, *conductor bay* 3×6), 7 spesies *marine life*, dan gelombang/arus Laut Jawa.
+   * **Legacy v1 (`world_mode="submerged_pier"`, `enable_lidar=False`):** $O_t \in \mathbb{R}^{24}$ dengan pilar tunggal dan 15 sektor sonar ($3\text{ elevation} \times 5\text{ azimuth}$).
+3. Verifikasi dengan `stable_baselines3.common.env_checker.check_env()` dan benchmark kecepatan.
+
+> **Status Fase 0: LOCKED.** Jangan mengubah fisika, observasi, atau reward default di `submerged_inspect_env.py` selama Training RL Paralel berlangsung agar hasil antar-worker tetap sebanding.
 
 ## Penggunaan
 
