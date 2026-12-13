@@ -28,6 +28,9 @@ def launch_setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() in ("true", "1")
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context).lower() in ("true", "1")
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context).strip()
+    marine_life = LaunchConfiguration("marine_life").perform(context).lower() in ("true", "1")
+    marine_life_preset = LaunchConfiguration("marine_life_preset").perform(context).strip()
+    marine_life_seed = int(LaunchConfiguration("marine_life_seed").perform(context))
     log_file = LaunchConfiguration("current_log").perform(context)
     response_log = LaunchConfiguration("response_log").perform(context)
     if log_file.lower() == "auto":
@@ -114,6 +117,37 @@ def launch_setup(context, *args, **kwargs):
             parameters=[{"output_file": response_log}],
         ),
     ]
+
+    if marine_life:
+        actions.extend([
+            Node(
+                package="ros_gz_bridge",
+                executable="parameter_bridge",
+                name="marine_life_gz_bridge",
+                output="screen",
+                arguments=[
+                    "/world/submerged_pier_inspection/create@ros_gz_interfaces/srv/SpawnEntity",
+                    "/world/submerged_pier_inspection/remove@ros_gz_interfaces/srv/DeleteEntity",
+                    "/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose",
+                ],
+            ),
+            Node(
+                package="auv_gazebo",
+                executable="marine_life_manager_node.py",
+                name="marine_life_manager",
+                output="screen",
+                parameters=[{
+                    "use_sim_time": use_sim_time,
+                    "enabled": True,
+                    "preset": marine_life_preset,
+                    "random_seed": marine_life_seed,
+                    "robot_init_x": float(spawn_arguments["spawn_x"]),
+                    "robot_init_y": float(spawn_arguments["spawn_y"]),
+                    "robot_init_z": float(spawn_arguments["spawn_z"]),
+                }],
+            ),
+        ])
+
     return actions
 
 
@@ -124,6 +158,9 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("offshore_physics", default_value="false", description="Enable DAVE stratified current, Gauss-Markov turbulence, and 3D orbital waves."),
         DeclareLaunchArgument("java_sea_preset", default_value="", description="Optional Copernicus Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon)."),
+        DeclareLaunchArgument("marine_life", default_value="false", description="Enable randomized dynamic marine life obstacles."),
+        DeclareLaunchArgument("marine_life_preset", default_value="standard", description="Marine life preset: decorative, standard, stress_test, or controlled_encounter."),
+        DeclareLaunchArgument("marine_life_seed", default_value="-1", description="Optional seed override for marine life RNG (-1 uses preset default)."),
         DeclareLaunchArgument("seed", default_value="1", description="Seed for reproducible E3/E4 current profile."),
         DeclareLaunchArgument("trial_id", default_value="trial_001"),
         DeclareLaunchArgument("spawn_x", default_value="0.95"),
