@@ -31,8 +31,8 @@ species:
     size_axis: 0
     size_min: 2.0
     size_max: 3.0
-    speed_min: 0.5
-    speed_max: 1.0
+    speed_min: 0.6
+    speed_max: 1.5
     max_active: 1
     weight: 0.08
   manta_ray:
@@ -43,7 +43,7 @@ species:
     size_min: 1.0
     size_max: 1.5
     speed_min: 0.3
-    speed_max: 0.6
+    speed_max: 0.85
     max_active: 1
     weight: 0.08
   medium_fish_1:
@@ -53,8 +53,8 @@ species:
     size_axis: 0
     size_min: 0.6
     size_max: 1.0
-    speed_min: 0.3
-    speed_max: 0.7
+    speed_min: 0.25
+    speed_max: 1.1
     max_active: 3
     weight: 0.14
   medium_fish_2:
@@ -64,8 +64,8 @@ species:
     size_axis: 0
     size_min: 0.6
     size_max: 1.0
-    speed_min: 0.3
-    speed_max: 0.7
+    speed_min: 0.25
+    speed_max: 1.1
     max_active: 3
     weight: 0.14
   small_fish:
@@ -75,8 +75,8 @@ species:
     size_axis: 0
     size_min: 0.2
     size_max: 0.4
-    speed_min: 0.2
-    speed_max: 0.5
+    speed_min: 0.15
+    speed_max: 1.0
     max_active: 8
     weight: 0.56
 

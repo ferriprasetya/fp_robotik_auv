@@ -78,6 +78,11 @@ class FishEntity:
     total_length: float
     distance_traveled: float = 0.0
     phase_offset: float = 0.0
+    swim_mode: str = "cruise"  # "cruise", "burst_dart", or "loiter_pause"
+    current_speed_mps: float = 0.0
+    mode_period_s: float = 7.0
+    mode_phase: float = 0.0
+    swim_phase_rad: float = 0.0
     active: bool = True
     spawned_in_sim: bool = False
     position: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float64))
@@ -187,12 +192,20 @@ def build_fish_sdf(
     spec: SpeciesSpec,
     scale: float,
     enable_collision: bool = True,
+    models_dir: Optional[str | Path] = None,
 ) -> str:
     """Build a lightweight static SDF 1.9 model with visual GLB mesh and box collision."""
     # Tight collision box covering ~85% of the bounding box for realistic FCL contact
     cx = max(0.08, spec.base_dims[0] * scale * 0.85)
     cy = max(0.05, spec.base_dims[1] * scale * 0.85)
     cz = max(0.05, spec.base_dims[2] * scale * 0.85)
+
+    mesh_uri = spec.mesh_uri
+    if models_dir is not None and mesh_uri.startswith("model://"):
+        rel = mesh_uri[len("model://") :]
+        resolved = Path(models_dir) / rel
+        if resolved.is_file():
+            mesh_uri = str(resolved)
 
     collision_xml = ""
     if enable_collision:
@@ -212,7 +225,7 @@ def build_fish_sdf(
         "      <visual name='body_visual'>\n"
         "        <geometry>\n"
         "          <mesh>\n"
-        f"            <uri>{spec.mesh_uri}</uri>\n"
+        f"            <uri>{mesh_uri}</uri>\n"
         f"            <scale>{scale:.4f} {scale:.4f} {scale:.4f}</scale>\n"
         "          </mesh>\n"
         "        </geometry>\n"
@@ -250,8 +263,11 @@ def _catmull_rom_chain(control_pts: np.ndarray, samples_per_seg: int = 12) -> np
 class MarineLifeEngine:
     """Deterministic, seeded manager for dynamic marine life entities."""
 
-    def __init__(self, config: MarineLifeConfig) -> None:
+    def __init__(
+        self, config: MarineLifeConfig, models_dir: Optional[str | Path] = None
+    ) -> None:
         self.cfg = config
+        self.models_dir = models_dir
         self.rng = np.random.default_rng(config.random_seed)
         self.entities: Dict[str, FishEntity] = {}
         self._pool: Dict[str, List[FishEntity]] = {}
@@ -419,8 +435,30 @@ class MarineLifeEngine:
 
         return None
 
+    def _instantaneous_speed(self, entity: FishEntity, sim_time: float) -> float:
+        """Compute natural variable swimming speed (cruise, burst-and-glide, or loiter pause)."""
+        base = entity.speed_mps
+        cycle = (sim_time / max(entity.mode_period_s, 1.0) + entity.mode_phase) % 1.0
+
+        if entity.swim_mode == "burst_dart":
+            # Periodic fast burst (up to 1.9x base speed) followed by smooth glide
+            if cycle < 0.28:
+                u = math.sin(math.pi * (cycle / 0.28))
+                return base * (1.0 + 0.9 * u)
+            return base * (0.75 + 0.15 * math.cos(2.0 * math.pi * cycle))
+
+        if entity.swim_mode == "loiter_pause":
+            # Smoothly slows down to near-hover (~0.06 m/s) for ~30% of cycle while staying animated
+            if 0.35 <= cycle <= 0.65:
+                u = math.sin(math.pi * ((cycle - 0.35) / 0.30))
+                return max(0.04, base * (1.0 - 0.92 * u))
+            return base * (0.85 + 0.20 * math.sin(2.0 * math.pi * cycle))
+
+        # Cruise with gentle organic speed undulation
+        return base * (0.85 + 0.25 * math.sin(2.0 * math.pi * cycle))
+
     def _sample_pose(
-        self, entity: FishEntity, sim_time: float
+        self, entity: FishEntity, sim_time: float, dt: float = 0.0
     ) -> Tuple[np.ndarray, Tuple[float, float, float]]:
         d = float(np.clip(entity.distance_traveled, 0.0, entity.total_length))
         cum = np.concatenate([[0.0], np.cumsum(entity.segment_lengths)])
@@ -441,14 +479,47 @@ class MarineLifeEngine:
         yaw = math.atan2(float(tangent[1]), float(tangent[0])) if horiz > 1e-6 else entity.rpy[2]
         pitch = -math.atan2(float(tangent[2]), max(horiz, 1e-6))
         pitch = float(np.clip(pitch, -0.55, 0.55))
-        roll = 0.0
+
+        # Natural turn banking (roll into turns based on local path curvature)
+        bank_roll = 0.0
+        if idx + 2 < len(entity.waypoints):
+            next_t = entity.waypoints[idx + 2] - p1
+            if math.hypot(float(next_t[0]), float(next_t[1])) > 1e-6 and horiz > 1e-6:
+                next_yaw = math.atan2(float(next_t[1]), float(next_t[0]))
+                dyaw = math.atan2(math.sin(next_yaw - yaw), math.cos(next_yaw - yaw))
+                bank_roll = float(np.clip(-dyaw * 1.4, -0.28, 0.28))
+
+        roll = bank_roll
 
         if self.cfg.enable_swimming_animation:
-            # Subtle natural swimming undulation (tail-wag yaw + gentle roll)
-            freq = 1.6 + 1.8 * entity.speed_mps
-            phase = 2.0 * math.pi * freq * sim_time + entity.phase_offset
-            yaw += 0.06 * math.sin(phase)
-            roll += 0.04 * math.sin(phase)
+            spd = entity.current_speed_mps if entity.current_speed_mps > 0.0 else entity.speed_mps
+            # Species-tailored swimming frequency & amplitude (stays gently animated even while hovering)
+            if entity.category == "manta_ray":
+                freq = 0.75 + 0.7 * spd
+                entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
+                phase = entity.swim_phase_rad + entity.phase_offset
+                pitch += 0.11 * math.sin(phase)
+                roll += 0.10 * math.cos(phase)
+                pos = pos + np.array([0.0, 0.0, 0.045 * math.sin(phase)], dtype=np.float64)
+            elif entity.category == "shark":
+                freq = 1.1 + 1.4 * spd
+                entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
+                phase = entity.swim_phase_rad + entity.phase_offset
+                yaw += 0.13 * math.sin(phase)
+                roll += 0.07 * math.sin(phase)
+                pos = pos + np.array([0.0, 0.0, 0.02 * math.sin(phase * 0.5)], dtype=np.float64)
+            else:
+                # Medium & small fish: lively tail-beat yaw, gentle roll, and subtle hover bobbing
+                freq = 1.6 + 2.4 * spd
+                entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
+                phase = entity.swim_phase_rad + entity.phase_offset
+                amp_scale = 0.75 if spd < 0.15 else 1.0
+                yaw += 0.18 * amp_scale * math.sin(phase)
+                roll += 0.10 * amp_scale * math.sin(phase + 0.5)
+                pitch += 0.04 * math.cos(phase * 0.5)
+                pos = pos + np.array([0.0, 0.0, 0.028 * math.sin(phase * 0.5)], dtype=np.float64)
+
+            pos[2] = float(np.clip(pos[2], self.cfg.depth_min_z, self.cfg.depth_max_z))
 
         return pos, (roll, pitch, yaw)
 
@@ -475,18 +546,34 @@ class MarineLifeEngine:
         if total_len < 1.0:
             return False
 
+        # Assign a natural swimming behavior profile per individual
+        if spec.category == "manta_ray":
+            swim_mode = "cruise"
+        elif spec.category == "shark":
+            swim_mode = str(self.rng.choice(["cruise", "burst_dart"], p=[0.45, 0.55]))
+        else:
+            swim_mode = str(
+                self.rng.choice(["cruise", "burst_dart", "loiter_pause"], p=[0.30, 0.35, 0.35])
+            )
+        mode_period = float(self.rng.uniform(5.5, 11.0))
+        mode_phase = float(self.rng.uniform(0.0, 1.0))
+
         # Try reusing a parked entity from the pool of the same species
         pooled_list = self._pool.get(spec.name, [])
         if self.cfg.use_object_pooling and pooled_list:
             entity = pooled_list.pop()
             entity.speed_mps = speed
+            entity.current_speed_mps = speed
+            entity.swim_mode = swim_mode
+            entity.mode_period_s = mode_period
+            entity.mode_phase = mode_phase
             entity.waypoints = waypoints
             entity.segment_lengths = seg_lens
             entity.total_length = total_len
             entity.distance_traveled = 0.0
             entity.phase_offset = float(self.rng.uniform(0.0, 2.0 * math.pi))
             entity.active = True
-            entity.position, entity.rpy = self._sample_pose(entity, sim_time)
+            entity.position, entity.rpy = self._sample_pose(entity, sim_time, 0.0)
             actions.to_update.append(entity)
             self._total_spawned += 1
             return True
@@ -499,6 +586,10 @@ class MarineLifeEngine:
             category=spec.category,
             scale=scale,
             speed_mps=speed,
+            current_speed_mps=speed,
+            swim_mode=swim_mode,
+            mode_period_s=mode_period,
+            mode_phase=mode_phase,
             waypoints=waypoints,
             segment_lengths=seg_lens,
             total_length=total_len,
@@ -507,13 +598,14 @@ class MarineLifeEngine:
             active=True,
             spawned_in_sim=False,
         )
-        entity.position, entity.rpy = self._sample_pose(entity, sim_time)
+        entity.position, entity.rpy = self._sample_pose(entity, sim_time, 0.0)
         self.entities[entity_name] = entity
         sdf_xml = build_fish_sdf(
             entity_name=entity_name,
             spec=spec,
             scale=scale,
             enable_collision=self.cfg.enable_collision,
+            models_dir=self.models_dir,
         )
         actions.to_spawn.append((entity, sdf_xml))
         self._total_spawned += 1
@@ -540,8 +632,10 @@ class MarineLifeEngine:
 
         # Advance active entities & check natural despawn
         for entity in list(self.active_entities):
-            entity.distance_traveled += entity.speed_mps * max(0.0, dt)
-            entity.position, entity.rpy = self._sample_pose(entity, sim_time)
+            inst_speed = self._instantaneous_speed(entity, sim_time)
+            entity.current_speed_mps = inst_speed
+            entity.distance_traveled += inst_speed * max(0.0, dt)
+            entity.position, entity.rpy = self._sample_pose(entity, sim_time, dt)
 
             dist_to_robot = float(np.linalg.norm(entity.position - r_pos))
             out_of_bounds = (

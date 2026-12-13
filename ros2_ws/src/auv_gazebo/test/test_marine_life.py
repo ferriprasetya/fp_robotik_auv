@@ -102,7 +102,8 @@ def test_lifecycle_bounds_collision_safety_and_pooling() -> None:
 
             if ent.entity_name in prev_positions and ent.distance_traveled > ent.speed_mps * dt * 1.5:
                 disp = float(np.linalg.norm(ent.position - prev_positions[ent.entity_name]))
-                assert disp <= ent.speed_mps * dt * 1.5 + 0.05
+                max_step = max(ent.current_speed_mps, ent.speed_mps * 1.95) * dt * 1.3 + 0.12
+                assert disp <= max_step
             prev_positions[ent.entity_name] = ent.position.copy()
 
         for ent in actions.to_park:

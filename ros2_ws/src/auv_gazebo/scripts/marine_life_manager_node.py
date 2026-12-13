@@ -86,8 +86,9 @@ class MarineLifeManagerNode(Node):
         if seed_param >= 0:
             overrides["random_seed"] = seed_param
 
+        models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(cfg_path))), "models")
         self.cfg = load_marine_life_config(cfg_path, preset=preset, overrides=overrides)
-        self.engine = MarineLifeEngine(self.cfg)
+        self.engine = MarineLifeEngine(self.cfg, models_dir=models_dir)
 
         self._robot_pos = [
             float(self.get_parameter("robot_init_x").value),
@@ -169,8 +170,9 @@ class MarineLifeManagerNode(Node):
             {
                 "name": e.entity_name,
                 "species": e.species,
+                "mode": e.swim_mode,
                 "pos": [round(float(v), 3) for v in e.position],
-                "speed": round(e.speed_mps, 3),
+                "speed": round(e.current_speed_mps or e.speed_mps, 3),
             }
             for e in self.engine.active_entities
         ]
