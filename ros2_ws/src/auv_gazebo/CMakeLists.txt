@@ -1,5 +1,9 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.16)
 project(auv_gazebo)
+
+if(POLICY CMP0100)
+  cmake_policy(SET CMP0100 NEW)
+endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -15,6 +19,54 @@ add_custom_target(generate_coral_world ALL
   COMMENT "Generating a random seabed coral layout"
   VERBATIM
 )
+
+find_package(gz-gui8 QUIET)
+if(gz-gui8_FOUND)
+  find_package(gz-plugin2 REQUIRED)
+  find_package(gz-transport13 REQUIRED)
+  find_package(gz-msgs10 REQUIRED)
+  find_package(gz-math7 REQUIRED)
+  find_package(gz-common5 REQUIRED)
+  set(GZ_GUI_LIBS
+    gz-gui8::gz-gui8
+    gz-plugin2::gz-plugin2
+    gz-transport13::gz-transport13
+    gz-msgs10::gz-msgs10
+    gz-math7::gz-math7
+    gz-common5::gz-common5
+  )
+else()
+  find_package(gz-gui QUIET)
+  if(gz-gui_FOUND)
+    find_package(gz-plugin REQUIRED)
+    find_package(gz-transport REQUIRED)
+    find_package(gz-msgs REQUIRED)
+    find_package(gz-math REQUIRED)
+    find_package(gz-common REQUIRED)
+    set(GZ_GUI_LIBS
+      gz-gui::gz-gui
+      gz-plugin::gz-plugin
+      gz-transport::gz-transport
+      gz-msgs::gz-msgs
+      gz-math::gz-math
+      gz-common::gz-common
+    )
+  endif()
+endif()
+
+if(GZ_GUI_LIBS)
+  set(CMAKE_AUTOMOC ON)
+  set(CMAKE_AUTORCC ON)
+  add_library(CameraFollowToggle SHARED
+    src/CameraFollowToggle.hh
+    src/CameraFollowToggle.cc
+    src/CameraFollowToggle.qrc
+  )
+  target_link_libraries(CameraFollowToggle ${GZ_GUI_LIBS})
+  install(TARGETS CameraFollowToggle
+    LIBRARY DESTINATION lib/${PROJECT_NAME}
+  )
+endif()
 
 install(PROGRAMS
   scripts/current_disturbance_node.py

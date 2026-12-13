@@ -84,6 +84,10 @@ def launch_setup(context, *args, **kwargs):
             "GZ_SIM_SYSTEM_PLUGIN_PATH",
             os.path.join(get_package_prefix("auv_description"), "lib"),
         ),
+        AppendEnvironmentVariable(
+            "GZ_GUI_PLUGIN_PATH",
+            os.path.join(get_package_prefix("auv_gazebo"), "lib", "auv_gazebo"),
+        ),
         ExecuteProcess(cmd=gazebo_command, output="screen"),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(spawn_launch),
