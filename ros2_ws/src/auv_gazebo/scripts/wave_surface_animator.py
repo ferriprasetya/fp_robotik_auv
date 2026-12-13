@@ -42,6 +42,7 @@ class WaveSurfaceAnimatorNode(Node):
         self.declare_parameter('orbit_robot', True)
         self.declare_parameter('orbit_radius_m', 2.05)
         self.declare_parameter('orbit_speed_rad_s', 0.25)
+        self.declare_parameter('animate_coast_waves', False)
 
         world_name = str(self.get_parameter('world_name').value)
         preset = str(self.get_parameter('java_sea_preset').value)
@@ -50,6 +51,7 @@ class WaveSurfaceAnimatorNode(Node):
         self.orbit_robot = bool(self.get_parameter('orbit_robot').value)
         self.orbit_radius = float(self.get_parameter('orbit_radius_m').value)
         self.orbit_speed = float(self.get_parameter('orbit_speed_rad_s').value)
+        self.animate_coast_waves = bool(self.get_parameter('animate_coast_waves').value)
 
         self.model = DaveOffshoreCurrentModel(java_sea_preset=preset, seed=seed)
         self.pose_client = self.create_client(
@@ -70,25 +72,45 @@ class WaveSurfaceAnimatorNode(Node):
             self._start_ns = now_ns
         t_sim = max(0.0, (now_ns - self._start_ns) / 1e9)
 
-        for idx, x_pos in enumerate(STRIP_X_POSITIONS):
-            eta = self.model.waves.elevation(x_pos, 0.0, t_sim)
-            detadx, detady = self.model.waves.surface_gradient(x_pos, 0.0, t_sim)
-            # In ENU, positive pitch tilts +X downward -> pitch = -atan(d_eta/dx)
-            pitch = -math.atan(detadx)
-            roll = math.atan(detady)
+        if self.animate_coast_waves:
+            eta = self.model.waves.elevation(3.0, 0.0, t_sim)
+            detadx, detady = self.model.waves.surface_gradient(3.0, 0.0, t_sim)
+            # Gentle tilt keeps the 48 m mesh near z=0 while undulating & gliding ripples
+            pitch = -0.35 * math.atan(detadx)
+            roll = 0.35 * math.atan(detady)
             qx, qy, qz, qw = _rpy_to_quat(roll, pitch, 0.0)
 
             req = SetEntityPose.Request()
-            req.entity.name = f'wave_strip_{idx}'
+            req.entity.name = 'coast_waves'
             req.entity.type = 2  # MODEL
-            req.pose.position.x = float(x_pos)
-            req.pose.position.y = 0.0
+            req.pose.position.x = float(1.5 * math.sin(0.35 * t_sim))
+            req.pose.position.y = float(1.0 * math.cos(0.28 * t_sim))
             req.pose.position.z = float(eta)
             req.pose.orientation.x = qx
             req.pose.orientation.y = qy
             req.pose.orientation.z = qz
             req.pose.orientation.w = qw
             self.pose_client.call_async(req)
+        else:
+            for idx, x_pos in enumerate(STRIP_X_POSITIONS):
+                eta = self.model.waves.elevation(x_pos, 0.0, t_sim)
+                detadx, detady = self.model.waves.surface_gradient(x_pos, 0.0, t_sim)
+                # In ENU, positive pitch tilts +X downward -> pitch = -atan(d_eta/dx)
+                pitch = -math.atan(detadx)
+                roll = math.atan(detady)
+                qx, qy, qz, qw = _rpy_to_quat(roll, pitch, 0.0)
+
+                req = SetEntityPose.Request()
+                req.entity.name = f'wave_strip_{idx}'
+                req.entity.type = 2  # MODEL
+                req.pose.position.x = float(x_pos)
+                req.pose.position.y = 0.0
+                req.pose.position.z = float(eta)
+                req.pose.orientation.x = qx
+                req.pose.orientation.y = qy
+                req.pose.orientation.z = qz
+                req.pose.orientation.w = qw
+                self.pose_client.call_async(req)
 
         if self.orbit_robot:
             # Orbit around pier center (3.0, 0.0, -4.2) while keeping front camera (+X) facing the shaft
