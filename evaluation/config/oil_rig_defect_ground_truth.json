@@ -1,0 +1,404 @@
+{
+  "world": "oil_rig.sdf",
+  "world_frame": "world",
+  "spawn_offset_m": [
+    -17.0,
+    -9.0,
+    -6.0
+  ],
+  "inspection_standoff_m": 1.5,
+  "tight_gap_standoff_m": 0.85,
+  "source_mesh": "ros2_ws/src/auv_gazebo/models/oil_rig/rig.obj",
+  "defects": [
+    {
+      "id": "crack_01",
+      "mesh_object": "Crack_01",
+      "class": "crack",
+      "position_m": [
+        14.7779,
+        -9.0103,
+        -5.8865
+      ],
+      "bbox_min_m": [
+        14.6202,
+        -9.3786,
+        -7.4
+      ],
+      "bbox_max_m": [
+        14.9446,
+        -8.6378,
+        -4.6
+      ],
+      "extent_m": [
+        0.3244,
+        0.7409,
+        2.8
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_02",
+      "mesh_object": "Crack_02",
+      "class": "crack",
+      "position_m": [
+        14.688,
+        9.0038,
+        -4.9921
+      ],
+      "bbox_min_m": [
+        14.5477,
+        8.6004,
+        -6.2083
+      ],
+      "bbox_max_m": [
+        14.8151,
+        9.4654,
+        -3.9583
+      ],
+      "extent_m": [
+        0.2675,
+        0.8651,
+        2.25
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_03",
+      "mesh_object": "Crack_03",
+      "class": "crack",
+      "position_m": [
+        -14.7567,
+        -8.9947,
+        -5.6716
+      ],
+      "bbox_min_m": [
+        -14.9269,
+        -9.3644,
+        -7.3473
+      ],
+      "bbox_max_m": [
+        -14.5577,
+        -8.5772,
+        -4.2473
+      ],
+      "extent_m": [
+        0.3693,
+        0.7872,
+        3.1
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_04",
+      "mesh_object": "Crack_04",
+      "class": "crack",
+      "position_m": [
+        -14.8185,
+        8.9888,
+        -6.2588
+      ],
+      "bbox_min_m": [
+        -14.9607,
+        8.645,
+        -7.6102
+      ],
+      "bbox_max_m": [
+        -14.6883,
+        9.3226,
+        -5.1102
+      ],
+      "extent_m": [
+        0.2725,
+        0.6775,
+        2.5
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_05",
+      "mesh_object": "Crack_05",
+      "class": "crack",
+      "position_m": [
+        15.9087,
+        -9.0136,
+        -17.1865
+      ],
+      "bbox_min_m": [
+        15.7845,
+        -9.4217,
+        -18.2406
+      ],
+      "bbox_max_m": [
+        16.0333,
+        -8.5995,
+        -16.2906
+      ],
+      "extent_m": [
+        0.2488,
+        0.8222,
+        1.95
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_06",
+      "mesh_object": "Crack_06",
+      "class": "crack",
+      "position_m": [
+        15.5283,
+        8.9889,
+        -13.3858
+      ],
+      "bbox_min_m": [
+        15.3496,
+        8.5745,
+        -14.8993
+      ],
+      "bbox_max_m": [
+        15.6773,
+        9.4022,
+        -12.0993
+      ],
+      "extent_m": [
+        0.3276,
+        0.8277,
+        2.8
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_07",
+      "mesh_object": "Crack_07",
+      "class": "crack",
+      "position_m": [
+        -15.6835,
+        -9.0068,
+        -14.9412
+      ],
+      "bbox_min_m": [
+        -15.8238,
+        -9.3747,
+        -16.1575
+      ],
+      "bbox_max_m": [
+        -15.5328,
+        -8.5451,
+        -13.9075
+      ],
+      "extent_m": [
+        0.291,
+        0.8296,
+        2.25
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_08",
+      "mesh_object": "Crack_08",
+      "class": "crack",
+      "position_m": [
+        -15.5496,
+        8.9899,
+        -13.6108
+      ],
+      "bbox_min_m": [
+        -15.7257,
+        8.5928,
+        -15.2865
+      ],
+      "bbox_max_m": [
+        -15.3841,
+        9.4134,
+        -12.1865
+      ],
+      "extent_m": [
+        0.3415,
+        0.8206,
+        3.1
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_09",
+      "mesh_object": "Crack_09",
+      "class": "crack",
+      "position_m": [
+        16.4892,
+        -9.0002,
+        -22.997
+      ],
+      "bbox_min_m": [
+        16.311,
+        -9.3454,
+        -24.3483
+      ],
+      "bbox_max_m": [
+        16.6424,
+        -8.5695,
+        -21.8483
+      ],
+      "extent_m": [
+        0.3314,
+        0.7759,
+        2.5
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_10",
+      "mesh_object": "Crack_10",
+      "class": "crack",
+      "position_m": [
+        16.7106,
+        9.0039,
+        -25.2041
+      ],
+      "bbox_min_m": [
+        16.5561,
+        8.5696,
+        -26.2581
+      ],
+      "bbox_max_m": [
+        16.8355,
+        9.4246,
+        -24.3081
+      ],
+      "extent_m": [
+        0.2794,
+        0.855,
+        1.95
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_11",
+      "mesh_object": "Crack_11",
+      "class": "crack",
+      "position_m": [
+        -16.549,
+        -9.0042,
+        -23.5873
+      ],
+      "bbox_min_m": [
+        -16.7071,
+        -9.3455,
+        -25.1008
+      ],
+      "bbox_max_m": [
+        -16.3478,
+        -8.5449,
+        -22.3008
+      ],
+      "extent_m": [
+        0.3593,
+        0.8006,
+        2.8
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_12",
+      "mesh_object": "Crack_12",
+      "class": "crack",
+      "position_m": [
+        -16.7413,
+        8.9969,
+        -25.4954
+      ],
+      "bbox_min_m": [
+        -16.8639,
+        8.5964,
+        -26.7116
+      ],
+      "bbox_max_m": [
+        -16.6068,
+        9.3952,
+        -24.4616
+      ],
+      "extent_m": [
+        0.2571,
+        0.7988,
+        2.25
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_13",
+      "mesh_object": "Crack_13",
+      "class": "crack",
+      "position_m": [
+        17.5577,
+        -9.006,
+        -33.6719
+      ],
+      "bbox_min_m": [
+        17.3678,
+        -9.3371,
+        -35.3476
+      ],
+      "bbox_max_m": [
+        17.7442,
+        -8.6014,
+        -32.2476
+      ],
+      "extent_m": [
+        0.3765,
+        0.7358,
+        3.1
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_14",
+      "mesh_object": "Crack_14",
+      "class": "crack",
+      "position_m": [
+        17.3715,
+        9.0064,
+        -31.825
+      ],
+      "bbox_min_m": [
+        17.2249,
+        8.6293,
+        -33.1764
+      ],
+      "bbox_max_m": [
+        17.5267,
+        9.4691,
+        -30.6764
+      ],
+      "extent_m": [
+        0.3018,
+        0.8399,
+        2.5
+      ],
+      "num_vertices": 580
+    },
+    {
+      "id": "crack_15",
+      "mesh_object": "Crack_15",
+      "class": "crack",
+      "position_m": [
+        -17.6066,
+        -9.0006,
+        -34.1416
+      ],
+      "bbox_min_m": [
+        -17.7154,
+        -9.3335,
+        -35.1956
+      ],
+      "bbox_max_m": [
+        -17.4919,
+        -8.5633,
+        -33.2456
+      ],
+      "extent_m": [
+        0.2235,
+        0.7702,
+        1.95
+      ],
+      "num_vertices": 580
+    }
+  ]
+}

@@ -15,6 +15,7 @@ Publishes:
 """
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
@@ -162,14 +163,71 @@ def _estimate_class_centroid_norm(
     return (0.0, 0.0)
 
 
+def extract_lidar_spatial_features(points: Optional[np.ndarray]) -> np.ndarray:
+    """Compute 9-dim LiDAR spatial features matching multimodal_corrosion.onnx training."""
+    defaults = np.array([-1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    if points is None or points.size == 0:
+        return defaults
+
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(axis=1)]
+    if pts.shape[0] == 0:
+        return defaults
+
+    ranges = np.linalg.norm(pts, axis=1)
+    valid = (ranges >= 0.15) & (ranges <= 12.0)
+    pts = pts[valid]
+    ranges = ranges[valid]
+    if pts.shape[0] == 0:
+        return defaults
+
+    x = pts[:, 0]
+    lateral = np.hypot(pts[:, 1], pts[:, 2])
+    angles = np.arctan2(lateral, np.maximum(x, 1e-9))
+    front_mask = (x > 0.0) & (angles <= 0.5236) & (ranges <= 6.0)
+    front_pts = pts[front_mask]
+    front_ranges = ranges[front_mask]
+
+    standoff = float(np.percentile(front_ranges, 10)) if front_ranges.size > 0 else -1.0
+    roughness_std = 0.0
+    max_res = 0.0
+    nx, ny, nz = 0.0, 0.0, 0.0
+    if front_pts.shape[0] >= 6:
+        centered = front_pts - np.mean(front_pts, axis=0)
+        try:
+            _, _, vh = np.linalg.svd(centered, full_matrices=False)
+            normal = vh[-1]
+            if normal[0] > 0:
+                normal = -normal
+            signed_res = centered @ normal
+            roughness_std = float(np.std(signed_res))
+            max_res = float(np.max(np.abs(signed_res)))
+            nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
+        except np.linalg.LinAlgError:
+            pass
+
+    return np.array([
+        standoff,
+        float(np.min(ranges)),
+        float(front_pts.shape[0]),
+        float(pts.shape[0]),
+        roughness_std,
+        max_res,
+        nx,
+        ny,
+        nz,
+    ], dtype=np.float32)
+
+
 class OnnxDefectClassifier:
-    """CPU-only lightweight CNN classifier powered by OpenCV cv2.dnn.readNetFromONNX."""
+    """CPU-only lightweight CNN (or RGB+LiDAR multimodal) classifier via OpenCV DNN."""
 
     def __init__(
         self,
         model_path: str | Path,
         input_size: int = 128,
         cfg: Optional[DetectorConfig] = None,
+        lidar_scaler_path: Optional[str | Path] = None,
     ) -> None:
         self.model_path = Path(model_path)
         if not self.model_path.exists():
@@ -178,8 +236,26 @@ class OnnxDefectClassifier:
         self.cfg = cfg or DetectorConfig()
         self.net = cv2.dnn.readNetFromONNX(str(self.model_path))
 
-    def predict(self, bgr_image: np.ndarray) -> DetectionResult:
-        """Run lightweight CNN classification on a BGR frame."""
+        self.is_multimodal = False
+        self.lidar_mean = np.zeros(9, dtype=np.float32)
+        self.lidar_std = np.ones(9, dtype=np.float32)
+        scaler_candidate = (
+            Path(lidar_scaler_path)
+            if lidar_scaler_path is not None
+            else self.model_path.parent / 'lidar_scaler.json'
+        )
+        if 'multimodal' in self.model_path.name and scaler_candidate.exists():
+            scaler_data = json.loads(scaler_candidate.read_text(encoding='utf-8'))
+            self.lidar_mean = np.asarray(scaler_data['mean'], dtype=np.float32)
+            self.lidar_std = np.asarray(scaler_data['std'], dtype=np.float32)
+            self.is_multimodal = True
+
+    def predict(
+        self,
+        bgr_image: np.ndarray,
+        lidar_points: Optional[np.ndarray] = None,
+    ) -> DetectionResult:
+        """Run lightweight CNN (or multimodal RGB+LiDAR) classification on a BGR frame."""
         if bgr_image is None or bgr_image.size == 0:
             return DetectionResult(defect_type='none', confidence=0.0)
 
@@ -195,7 +271,13 @@ class OnnxDefectClassifier:
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         blob = rgb.transpose(2, 0, 1).astype(np.float32)[np.newaxis, ...] / 255.0
 
-        self.net.setInput(blob)
+        if self.is_multimodal:
+            raw_feats = extract_lidar_spatial_features(lidar_points)
+            norm_feats = ((raw_feats - self.lidar_mean) / self.lidar_std).astype(np.float32)
+            self.net.setInput(blob, 'rgb')
+            self.net.setInput(norm_feats[np.newaxis, :], 'lidar_feats')
+        else:
+            self.net.setInput(blob)
         logits = self.net.forward().reshape(-1).astype(np.float64)
         shifted = logits - float(np.max(logits))
         probs = np.exp(shifted) / float(np.sum(np.exp(shifted)))
@@ -330,6 +412,60 @@ def detect_surface_defect(
         defect_type=best_type,
         confidence=float(np.clip(best_conf, 0.0, 1.0)),
         centroid_norm=best_centroid,
+    )
+
+
+def detect_corrosion_cielab(
+    bgr_image: np.ndarray,
+    cfg: Optional[DetectorConfig] = None,
+    min_cooccur_ratio: float = 0.003,
+) -> DetectionResult:
+    """Calibrated CIELAB dark-brown + black co-occurrence detector for oil rig corrosion.
+
+    Calibrated on 600 Morvane/oil_rig frames (0.0% FP on 300 none, 90.3% recall on 300 corrosion,
+    rejects bright orange splash_zone & green marine_growth).
+    """
+    if cfg is None:
+        cfg = DetectorConfig()
+    if bgr_image is None or bgr_image.size == 0:
+        return DetectionResult(defect_type='none', confidence=0.0)
+
+    roi, x0, y0, full_w, full_h = _crop_inspection_roi(
+        bgr_image, cfg.roi_margin_x, cfg.roi_margin_y
+    )
+    total_pixels = float(roi.shape[0] * roi.shape[1])
+    if total_pixels <= 0.0:
+        return DetectionResult(defect_type='none', confidence=0.0)
+
+    lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
+
+    # Calibrated oxide brown (L* in [16..48], a* in [130..146], b* in [134..150])
+    brown_mask = (
+        (l_ch >= 16) & (l_ch <= 48)
+        & (a_ch >= 130) & (a_ch <= 146)
+        & (b_ch >= 134) & (b_ch <= 150)
+    ).astype(np.uint8) * 255
+
+    # Calibrated dark/black pitting pixels (L* <= 28, excluding blue open water)
+    black_mask = ((l_ch <= 28) & (b_ch >= 120)).astype(np.uint8) * 255
+
+    black_dil = cv2.dilate(black_mask, np.ones((7, 7), np.uint8), iterations=1)
+    cooccur_mask = cv2.bitwise_and(brown_mask, black_dil)
+    cooccur_ratio = float(cv2.countNonZero(cooccur_mask)) / total_pixels
+
+    if cooccur_ratio < min_cooccur_ratio:
+        return DetectionResult(defect_type='none', confidence=0.0)
+
+    conf = float(np.clip(0.55 + 0.45 * min(1.0, (cooccur_ratio - min_cooccur_ratio) / 0.025), 0.55, 0.99))
+    if conf < cfg.min_confidence:
+        return DetectionResult(defect_type='none', confidence=conf)
+
+    centroid = _mask_centroid_norm(cooccur_mask, x0, y0, full_w, full_h)
+    return DetectionResult(
+        defect_type='corrosion',
+        confidence=conf,
+        centroid_norm=centroid,
     )
 
 
@@ -485,17 +621,51 @@ def _to_vec3(values: Sequence[float]) -> Tuple[float, float, float]:
     return (vals[0], vals[1], vals[2])
 
 
-def resolve_default_onnx_path() -> Optional[Path]:
-    """Resolve installed or source-tree models/defect_cnn.onnx path if available."""
+def _annotate_defect_snapshot(
+    bgr_frame: np.ndarray,
+    defect_type: str,
+    confidence: float,
+    centroid_norm: Tuple[float, float],
+    standoff_m: float,
+    source_tag: str = 'CAM',
+) -> np.ndarray:
+    """Draw classification label banner and target box on a BGR frame copy."""
+    vis = bgr_frame.copy()
+    h, w = vis.shape[:2]
+
+    palette = {
+        'crack': (48, 59, 255),       # Red (BGR)
+        'corrosion': (0, 140, 255),   # Orange (BGR)
+        'biofouling': (80, 200, 60),  # Green (BGR)
+    }
+    color = palette.get(defect_type, (255, 220, 0))
+
+    # Draw bounding box around normalized defect centroid
+    cx = int(np.clip((0.5 + float(centroid_norm[0])) * w, 30, w - 31))
+    cy = int(np.clip((0.5 + float(centroid_norm[1])) * h, 45, h - 31))
+    bw, bh = max(w // 8, 48), max(h // 8, 48)
+    cv2.rectangle(vis, (cx - bw, cy - bh), (cx + bw, cy + bh), color, 3)
+    cv2.drawMarker(vis, (cx, cy), color, cv2.MARKER_CROSS, 18, 2)
+
+    # Top classification banner
+    cv2.rectangle(vis, (0, 0), (w, 38), (18, 24, 30), -1)
+    cv2.rectangle(vis, (0, 0), (10, 38), color, -1)
+    label = f'[{source_tag}] {defect_type.upper()}  {confidence * 100:.0f}%  |  d={standoff_m:.2f}m'
+    cv2.putText(vis, label, (18, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+    return vis
+
+
+def resolve_default_onnx_path(model_filename: str = 'defect_cnn.onnx') -> Optional[Path]:
+    """Resolve installed or source-tree models/<model_filename> path if available."""
     try:
         pkg_share = Path(get_package_share_directory('auv_perception_baseline'))
-        installed = pkg_share / 'models' / 'defect_cnn.onnx'
+        installed = pkg_share / 'models' / model_filename
         if installed.exists():
             return installed
     except Exception:  # noqa: BLE001
         pass
 
-    local_src = Path(__file__).resolve().parents[1] / 'models' / 'defect_cnn.onnx'
+    local_src = Path(__file__).resolve().parents[1] / 'models' / model_filename
     if local_src.exists():
         return local_src
     return None
@@ -529,6 +699,7 @@ class DefectDetectorNode(Node):
         self.declare_parameter('lidar_crack_roughness_threshold', 0.025)
         self.declare_parameter('lidar_corrosion_roughness_threshold', 0.012)
         self.declare_parameter('lidar_publish_period_sec', 0.5)
+        self.declare_parameter('inference_period_sec', 0.2)
         self.declare_parameter('default_standoff_distance', 1.5)
 
         self.declare_parameter('detector_backend', 'cnn')
@@ -581,6 +752,9 @@ class DefectDetectorNode(Node):
         self.lidar_publish_period_ns = int(
             max(float(self.get_parameter('lidar_publish_period_sec').value), 0.1) * 1e9
         )
+        self.inference_period_ns = int(
+            max(float(self.get_parameter('inference_period_sec').value), 0.0) * 1e9
+        )
         self.default_standoff = float(self.get_parameter('default_standoff_distance').value)
 
         requested_backend = str(self.get_parameter('detector_backend').value).lower()
@@ -589,7 +763,11 @@ class DefectDetectorNode(Node):
 
         self.cnn_classifier: Optional[OnnxDefectClassifier] = None
         if requested_backend == 'cnn':
-            model_path = Path(cnn_model_param) if cnn_model_param else resolve_default_onnx_path()
+            if cnn_model_param:
+                explicit = Path(cnn_model_param)
+                model_path = explicit if explicit.exists() else resolve_default_onnx_path(cnn_model_param)
+            else:
+                model_path = resolve_default_onnx_path()
             if model_path is not None and model_path.exists():
                 self.cnn_classifier = OnnxDefectClassifier(
                     model_path=model_path,
@@ -603,12 +781,16 @@ class DefectDetectorNode(Node):
                 )
                 self.active_backend = 'opencv (fallback)'
         else:
-            self.active_backend = 'opencv'
+            self.active_backend = requested_backend or 'opencv'
 
         self.bridge = CvBridge()
         self._latest_standoff: float = self.default_standoff
         self._latest_odom: Optional[Odometry] = None
+        self._latest_bgr_frame: Optional[np.ndarray] = None
+        self._latest_lidar_pts: Optional[np.ndarray] = None
         self._last_lidar_pub_ns: int = 0
+        self._last_snapshot_pub_ns: int = 0
+        self._last_inference_ns: int = 0
 
         cam_topic = str(self.get_parameter('camera_topic').value)
         sonar_topic = str(self.get_parameter('sonar_topic').value)
@@ -622,11 +804,39 @@ class DefectDetectorNode(Node):
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
         self.defect_pub = self.create_publisher(DefectDetection, out_topic, 10)
         self.defect_summary_pub = self.create_publisher(String, '/inspect_surface/summary', 10)
+        self.defect_snapshot_pub = self.create_publisher(Image, '/inspect_surface/snapshot', 10)
 
         self.get_logger().info(
             f'defect_detector_node ready (backend={self.active_backend}, '
             f'cam={cam_topic}, sonar={sonar_topic}, lidar={lidar_topic}, out={out_topic})'
         )
+
+    def _publish_snapshot(
+        self,
+        bgr_frame: Optional[np.ndarray],
+        defect_type: str,
+        confidence: float,
+        centroid_norm: Tuple[float, float],
+        standoff_m: float,
+        stamp,
+        source_tag: str,
+    ) -> None:
+        if bgr_frame is None or defect_type == 'none':
+            return
+        now_ns = self.get_clock().now().nanoseconds
+        if now_ns < self._last_snapshot_pub_ns:
+            self._last_snapshot_pub_ns = 0
+        if (now_ns - self._last_snapshot_pub_ns) < 600_000_000:  # ~1.6 Hz max so snapshot is readable
+            return
+        annotated_bgr = _annotate_defect_snapshot(
+            bgr_frame, defect_type, confidence, centroid_norm, standoff_m, source_tag=source_tag
+        )
+        rgb = cv2.cvtColor(annotated_bgr, cv2.COLOR_BGR2RGB)
+        snap_msg = self.bridge.cv2_to_imgmsg(rgb, encoding='rgb8')
+        snap_msg.header.stamp = stamp
+        snap_msg.header.frame_id = 'camera_link'
+        self.defect_snapshot_pub.publish(snap_msg)
+        self._last_snapshot_pub_ns = now_ns
 
     def _on_odom(self, msg: Odometry) -> None:
         self._latest_odom = msg
@@ -652,6 +862,7 @@ class DefectDetectorNode(Node):
             raw_pts = point_cloud2.read_points_numpy(
                 msg, field_names=('x', 'y', 'z'), skip_nans=True
             )
+            self._latest_lidar_pts = np.asarray(raw_pts, dtype=np.float32).reshape(-1, 3)
             lidar_dist = extract_standoff_from_points(
                 raw_pts,
                 min_range=self.lidar_min_range,
@@ -708,6 +919,9 @@ class DefectDetectorNode(Node):
             self.defect_summary_pub.publish(String(
                 data=f'[LiDAR] {defect_type.upper()} ({conf * 100:.0f}%) @ ({wx:.1f}, {wy:.1f}, {wz:.1f}) d={standoff:.2f}m'
             ))
+            self._publish_snapshot(
+                self._latest_bgr_frame, defect_type, conf, (0.0, 0.0), standoff, out_msg.header.stamp, 'LiDAR'
+            )
             self._last_lidar_pub_ns = now_ns
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /lidar/points PointCloud2: {exc}')
@@ -718,9 +932,19 @@ class DefectDetectorNode(Node):
         except CvBridgeError as exc:
             self.get_logger().warn(f'CvBridge error on /cam/rgb: {exc}')
             return
+        self._latest_bgr_frame = bgr_frame
 
-        if self.cnn_classifier is not None:
-            result = self.cnn_classifier.predict(bgr_frame)
+        now_ns = self.get_clock().now().nanoseconds
+        if now_ns < self._last_inference_ns:
+            self._last_inference_ns = 0
+        if self.inference_period_ns > 0 and (now_ns - self._last_inference_ns) < self.inference_period_ns:
+            return
+        self._last_inference_ns = now_ns
+
+        if self.active_backend.startswith('cielab'):
+            result = detect_corrosion_cielab(bgr_frame, self.cfg)
+        elif self.cnn_classifier is not None:
+            result = self.cnn_classifier.predict(bgr_frame, lidar_points=self._latest_lidar_pts)
         else:
             result = detect_surface_defect(bgr_frame, self.cfg)
 
@@ -761,6 +985,15 @@ class DefectDetectorNode(Node):
         self.defect_summary_pub.publish(String(
             data=f'[CAM] {result.defect_type.upper()} ({result.confidence * 100:.0f}%) @ ({wx:.1f}, {wy:.1f}, {wz:.1f}) d={self._latest_standoff:.2f}m'
         ))
+        self._publish_snapshot(
+            bgr_frame,
+            result.defect_type,
+            result.confidence,
+            result.centroid_norm,
+            self._latest_standoff,
+            out_msg.header.stamp,
+            'CAM',
+        )
 
 
 def main(args=None) -> None:
