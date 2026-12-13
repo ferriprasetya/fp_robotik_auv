@@ -24,27 +24,49 @@ world:
       z_max: -1.05
 
 species:
+  whale:
+    category: "whale"
+    mesh_uri: "model://marine_life/meshes/whale.glb"
+    base_dims: [7.0, 2.8016, 2.2413]
+    size_axis: 0
+    size_min: 5.5
+    size_max: 8.5
+    speed_min: 0.4
+    speed_max: 0.9
+    max_active: 2
+    weight: 0.08
   shark:
     category: "shark"
     mesh_uri: "model://marine_life/meshes/shark.glb"
     base_dims: [2.50, 0.9337, 0.8183]
     size_axis: 0
-    size_min: 2.0
-    size_max: 3.0
+    size_min: 2.2
+    size_max: 3.4
     speed_min: 0.6
     speed_max: 1.5
-    max_active: 1
+    max_active: 3
+    weight: 0.14
+  dolphin:
+    category: "dolphin"
+    mesh_uri: "model://marine_life/meshes/dolphin.glb"
+    base_dims: [2.30, 0.8193, 0.7616]
+    size_axis: 0
+    size_min: 1.8
+    size_max: 2.6
+    speed_min: 0.8
+    speed_max: 1.8
+    max_active: 2
     weight: 0.08
   manta_ray:
     category: "manta_ray"
     mesh_uri: "model://marine_life/meshes/manta_ray.glb"
     base_dims: [1.7442, 1.25, 0.1710]
     size_axis: 1
-    size_min: 1.0
-    size_max: 1.5
-    speed_min: 0.3
+    size_min: 1.2
+    size_max: 1.8
+    speed_min: 0.35
     speed_max: 0.85
-    max_active: 1
+    max_active: 2
     weight: 0.08
   medium_fish_1:
     category: "medium_fish"
@@ -55,7 +77,7 @@ species:
     size_max: 1.0
     speed_min: 0.25
     speed_max: 1.1
-    max_active: 3
+    max_active: 8
     weight: 0.14
   medium_fish_2:
     category: "medium_fish"
@@ -66,19 +88,19 @@ species:
     size_max: 1.0
     speed_min: 0.25
     speed_max: 1.1
-    max_active: 3
+    max_active: 8
     weight: 0.14
   small_fish:
     category: "small_fish"
     mesh_uri: "model://marine_life/meshes/small_fish.glb"
     base_dims: [0.30, 0.0373, 0.1562]
     size_axis: 0
-    size_min: 0.2
-    size_max: 0.4
+    size_min: 0.25
+    size_max: 0.45
     speed_min: 0.15
     speed_max: 1.0
-    max_active: 8
-    weight: 0.56
+    max_active: 14
+    weight: 0.34
 
 presets:
   decorative:
@@ -99,13 +121,13 @@ presets:
   standard:
     enabled: true
     random_seed: 42
-    max_active_entities: 13
-    spawn_interval_min: 5.0
-    spawn_interval_max: 20.0
-    initial_active_count: 4
+    max_active_entities: 24
+    spawn_interval_min: 2.5
+    spawn_interval_max: 8.0
+    initial_active_count: 14
     enable_swimming_animation: true
     enable_collision: true
-    encounter_probability: 0.30
+    encounter_probability: 0.45
     min_spawn_distance_from_robot: 7.0
     min_despawn_distance_from_robot: 6.8
     use_object_pooling: true
@@ -114,10 +136,10 @@ presets:
   stress_test:
     enabled: true
     random_seed: 42
-    max_active_entities: 13
-    spawn_interval_min: 2.0
-    spawn_interval_max: 6.0
-    initial_active_count: 8
+    max_active_entities: 28
+    spawn_interval_min: 1.5
+    spawn_interval_max: 4.5
+    initial_active_count: 18
     enable_swimming_animation: true
     enable_collision: true
     encounter_probability: 0.75

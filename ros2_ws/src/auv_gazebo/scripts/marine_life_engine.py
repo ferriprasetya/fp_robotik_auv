@@ -57,6 +57,7 @@ class MarineLifeConfig:
     use_object_pooling: bool = True
     update_rate_hz: float = 15.0
     controlled_crossing: bool = False
+    site_mode: str = "submerged_pier"  # "submerged_pier" or "oil_rig"
     world_name: str = "submerged_pier_inspection"
     bounds_xy: Tuple[float, float] = (-13.5, 13.5)
     depth_min_z: float = -7.10
@@ -149,25 +150,45 @@ def load_marine_life_config(
         )
 
     bounds = world_cfg.get("bounds_xy", [-13.5, 13.5])
+    site_mode = str(p_cfg.get("site_mode", "submerged_pier"))
+    depth_min_z = float(world_cfg.get("depth_min_z", -7.10))
+    depth_max_z = float(world_cfg.get("depth_max_z", -0.90))
+
+    if site_mode == "oil_rig":
+        bounds = [-32.0, 32.0]
+        depth_min_z = -18.0
+        depth_max_z = -1.4
+        # Approximate the 8 main submerged rig leg columns so fish weave cleanly between them
+        obstacles = [
+            CylinderObstacle(f"rig_col_{i}", cx, cy, 2.0, -36.0, 0.0)
+            for i, (cx, cy) in enumerate(
+                [
+                    (-14.0, -26.0), (-14.0, -6.0), (-14.0, 12.0), (-14.0, 28.0),
+                    (14.0, -26.0), (14.0, -6.0), (14.0, 12.0), (14.0, 28.0),
+                ]
+            )
+        ]
+
     return MarineLifeConfig(
         enabled=bool(p_cfg.get("enabled", True)),
         random_seed=int(p_cfg.get("random_seed", 42)),
-        max_active_entities=int(p_cfg.get("max_active_entities", 13)),
-        spawn_interval_min=float(p_cfg.get("spawn_interval_min", 5.0)),
-        spawn_interval_max=float(p_cfg.get("spawn_interval_max", 20.0)),
-        initial_active_count=int(p_cfg.get("initial_active_count", 4)),
+        max_active_entities=int(p_cfg.get("max_active_entities", 24)),
+        spawn_interval_min=float(p_cfg.get("spawn_interval_min", 2.5)),
+        spawn_interval_max=float(p_cfg.get("spawn_interval_max", 8.0)),
+        initial_active_count=int(p_cfg.get("initial_active_count", 14)),
         enable_swimming_animation=bool(p_cfg.get("enable_swimming_animation", True)),
         enable_collision=bool(p_cfg.get("enable_collision", True)),
-        encounter_probability=float(p_cfg.get("encounter_probability", 0.30)),
+        encounter_probability=float(p_cfg.get("encounter_probability", 0.45)),
         min_spawn_distance_from_robot=float(p_cfg.get("min_spawn_distance_from_robot", 7.0)),
         min_despawn_distance_from_robot=float(p_cfg.get("min_despawn_distance_from_robot", 6.8)),
         use_object_pooling=bool(p_cfg.get("use_object_pooling", True)),
         update_rate_hz=float(p_cfg.get("update_rate_hz", 15.0)),
         controlled_crossing=bool(p_cfg.get("controlled_crossing", False)),
+        site_mode=site_mode,
         world_name=str(world_cfg.get("name", "submerged_pier_inspection")),
         bounds_xy=(float(bounds[0]), float(bounds[1])),
-        depth_min_z=float(world_cfg.get("depth_min_z", -7.10)),
-        depth_max_z=float(world_cfg.get("depth_max_z", -0.90)),
+        depth_min_z=depth_min_z,
+        depth_max_z=depth_max_z,
         park_pose_z=float(world_cfg.get("park_pose_z", -50.0)),
         static_obstacles=obstacles,
         species=species_map,
@@ -355,6 +376,9 @@ class MarineLifeEngine:
             spline = _catmull_rom_chain(ctrl, samples_per_seg=14)
             return np.array([self._push_point_clear(p, clearance) for p in spline])
 
+        if self.cfg.site_mode == "oil_rig":
+            return self._generate_oil_rig_trajectory(spec, scale, robot_pos, clearance)
+
         pier_center = np.array([3.0, 0.0], dtype=np.float64)
         b_min, b_max = self.cfg.bounds_xy
         max_r = min(abs(b_min), abs(b_max)) - 1.0
@@ -435,6 +459,71 @@ class MarineLifeEngine:
 
         return None
 
+    def _generate_oil_rig_trajectory(
+        self,
+        spec: SpeciesSpec,
+        scale: float,
+        robot_pos: np.ndarray,
+        clearance: float,
+    ) -> Optional[np.ndarray]:
+        """Generate trajectories weaving between the oil_rig legs and near the AUV."""
+        z_lo = max(self.cfg.depth_min_z + 0.8, -16.0 if spec.category != "whale" else -17.0)
+        z_hi = min(self.cfg.depth_max_z - 0.5, -2.5 if spec.category != "whale" else -6.0)
+        # Open gaps between rig columns along X (between -14 and +14) and Y (-16, +3, +20)
+        transverse_y_gaps = (-16.0, 3.0, 20.0)
+
+        for _ in range(30):
+            route_kind = str(self.rng.choice(["corridor_y", "gap_x", "near_robot"], p=[0.40, 0.35, 0.25]))
+            if route_kind == "corridor_y":
+                # Swim along the wide open underwater corridor between the rig's east/west legs
+                sign = float(self.rng.choice([-1.0, 1.0]))
+                x_mid = float(self.rng.uniform(-9.0, 9.0))
+                z0 = float(self.rng.uniform(z_lo, z_hi))
+                start = np.array([x_mid + float(self.rng.uniform(-3.0, 3.0)), sign * 28.0, z0])
+                mid = np.array([x_mid, float(self.rng.uniform(-8.0, 8.0)), float(np.clip(z0 + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
+                end = np.array([x_mid + float(self.rng.uniform(-4.0, 4.0)), -sign * 29.0, float(np.clip(z0 + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
+            elif route_kind == "gap_x":
+                # Cross directly between the rig legs through one of the transverse gaps
+                sign = float(self.rng.choice([-1.0, 1.0]))
+                y_gap = float(self.rng.choice(transverse_y_gaps)) + float(self.rng.uniform(-2.5, 2.5))
+                z0 = float(self.rng.uniform(z_lo, z_hi))
+                start = np.array([sign * 27.0, y_gap + float(self.rng.uniform(-3.0, 3.0)), z0])
+                mid = np.array([float(self.rng.uniform(-6.0, 6.0)), y_gap, float(np.clip(z0 + self.rng.uniform(-1.5, 1.5), z_lo, z_hi))])
+                end = np.array([-sign * 28.0, y_gap + float(self.rng.uniform(-4.0, 4.0)), float(np.clip(z0 + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
+            else:
+                # Pass near the robot's inspection zone around (-15.5, -9.0, -6.0) & nearby rig legs
+                ang = float(self.rng.uniform(0.0, 2.0 * math.pi))
+                r_start = float(self.rng.uniform(11.0, 18.0))
+                z0 = float(np.clip(robot_pos[2] + float(self.rng.uniform(-3.5, 2.5)), z_lo, z_hi))
+                start = np.array([robot_pos[0] + r_start * math.cos(ang), robot_pos[1] + r_start * math.sin(ang), z0])
+                mid = np.array([
+                    robot_pos[0] + float(self.rng.uniform(-4.0, 6.0)),
+                    robot_pos[1] + float(self.rng.uniform(-5.0, 5.0)),
+                    float(np.clip(robot_pos[2] + float(self.rng.uniform(-2.5, 2.0)), z_lo, z_hi)),
+                ])
+                end = np.array([
+                    robot_pos[0] - r_start * math.cos(ang + float(self.rng.uniform(-0.5, 0.5))),
+                    robot_pos[1] - r_start * math.sin(ang + float(self.rng.uniform(-0.5, 0.5))),
+                    float(np.clip(z0 + float(self.rng.uniform(-2.0, 2.0)), z_lo, z_hi)),
+                ])
+
+            start = self._push_point_clear(start, clearance)
+            if float(np.linalg.norm(start - robot_pos)) < self.cfg.min_spawn_distance_from_robot:
+                continue
+
+            p1 = self._push_point_clear(0.5 * (start + mid), clearance)
+            p2 = self._push_point_clear(mid, clearance)
+            p3 = self._push_point_clear(0.5 * (mid + end), clearance)
+            end = self._push_point_clear(end, clearance)
+            ctrl = np.vstack([start, p1, p2, p3, end])
+            spline = _catmull_rom_chain(ctrl, samples_per_seg=24)
+            spline = np.array([self._push_point_clear(p, clearance) for p in spline])
+            if float(np.max(np.linalg.norm(np.diff(spline, axis=0), axis=1))) > 1.5:
+                continue
+            return spline
+
+        return None
+
     def _instantaneous_speed(self, entity: FishEntity, sim_time: float) -> float:
         """Compute natural variable swimming speed (cruise, burst-and-glide, or loiter pause)."""
         base = entity.speed_mps
@@ -494,7 +583,21 @@ class MarineLifeEngine:
         if self.cfg.enable_swimming_animation:
             spd = entity.current_speed_mps if entity.current_speed_mps > 0.0 else entity.speed_mps
             # Species-tailored swimming frequency & amplitude (stays gently animated even while hovering)
-            if entity.category == "manta_ray":
+            if entity.category == "whale":
+                freq = 0.45 + 0.35 * spd
+                entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
+                phase = entity.swim_phase_rad + entity.phase_offset
+                pitch += 0.07 * math.sin(phase)
+                roll += 0.04 * math.sin(phase * 0.5)
+                pos = pos + np.array([0.0, 0.0, 0.08 * math.sin(phase)], dtype=np.float64)
+            elif entity.category == "dolphin":
+                freq = 1.3 + 1.2 * spd
+                entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
+                phase = entity.swim_phase_rad + entity.phase_offset
+                pitch += 0.12 * math.sin(phase)
+                roll += 0.08 * math.sin(phase * 0.5)
+                pos = pos + np.array([0.0, 0.0, 0.05 * math.sin(phase)], dtype=np.float64)
+            elif entity.category == "manta_ray":
                 freq = 0.75 + 0.7 * spd
                 entity.swim_phase_rad += 2.0 * math.pi * freq * max(dt, 0.0)
                 phase = entity.swim_phase_rad + entity.phase_offset
@@ -547,10 +650,10 @@ class MarineLifeEngine:
             return False
 
         # Assign a natural swimming behavior profile per individual
-        if spec.category == "manta_ray":
+        if spec.category in ("manta_ray", "whale"):
             swim_mode = "cruise"
-        elif spec.category == "shark":
-            swim_mode = str(self.rng.choice(["cruise", "burst_dart"], p=[0.45, 0.55]))
+        elif spec.category in ("shark", "dolphin"):
+            swim_mode = str(self.rng.choice(["cruise", "burst_dart"], p=[0.40, 0.60]))
         else:
             swim_mode = str(
                 self.rng.choice(["cruise", "burst_dart", "loiter_pause"], p=[0.30, 0.35, 0.35])

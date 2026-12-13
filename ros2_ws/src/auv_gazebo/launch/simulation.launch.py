@@ -176,6 +176,7 @@ def launch_setup(context, *args, **kwargs):
                     "use_sim_time": use_sim_time,
                     "enabled": True,
                     "preset": marine_life_preset,
+                    "site_mode": "oil_rig" if world == "oil_rig.sdf" else "submerged_pier",
                     "random_seed": marine_life_seed,
                     "robot_init_x": float(spawn_arguments["spawn_x"]),
                     "robot_init_y": float(spawn_arguments["spawn_y"]),

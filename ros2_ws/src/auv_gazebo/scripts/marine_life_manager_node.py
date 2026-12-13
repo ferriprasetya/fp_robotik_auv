@@ -63,6 +63,7 @@ class MarineLifeManagerNode(Node):
             )
         self.declare_parameter("config_file", default_cfg_path)
         self.declare_parameter("preset", "standard")
+        self.declare_parameter("site_mode", "submerged_pier")
         self.declare_parameter("enabled", True)
         self.declare_parameter("random_seed", -1)
         self.declare_parameter("enable_collision", True)
@@ -73,6 +74,7 @@ class MarineLifeManagerNode(Node):
 
         cfg_path = str(self.get_parameter("config_file").value)
         preset = str(self.get_parameter("preset").value)
+        site_mode = str(self.get_parameter("site_mode").value)
         enabled = bool(self.get_parameter("enabled").value)
         seed_param = int(self.get_parameter("random_seed").value)
         enable_collision = bool(self.get_parameter("enable_collision").value)
@@ -80,6 +82,7 @@ class MarineLifeManagerNode(Node):
 
         overrides = {
             "enabled": enabled,
+            "site_mode": site_mode,
             "enable_collision": enable_collision,
             "enable_swimming_animation": enable_anim,
         }

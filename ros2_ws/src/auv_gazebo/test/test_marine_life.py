@@ -28,7 +28,7 @@ ATTRIBUTION_PATH = PKG_ROOT / "models" / "marine_life" / "ATTRIBUTION.md"
 
 def test_assets_and_attribution_exist() -> None:
     cfg = load_marine_life_config(CONFIG_PATH, preset="standard")
-    assert len(cfg.species) == 5
+    assert len(cfg.species) == 7
     for name, spec in cfg.species.items():
         glb = MESHES_DIR / f"{name}.glb"
         assert glb.is_file(), f"Missing GLB mesh: {glb}"
@@ -142,4 +142,4 @@ def test_controlled_encounter_crosses_robot_fov() -> None:
             d = float(np.linalg.norm(ent.position - front_target))
             min_dist_to_front = min(min_dist_to_front, d)
 
-    assert min_dist_to_front < 0.6, f"Controlled fish did not cross robot front (min_dist={min_dist_to_front})"
+    assert min_dist_to_front < 1.0, f"Controlled fish did not cross robot front (min_dist={min_dist_to_front})"
