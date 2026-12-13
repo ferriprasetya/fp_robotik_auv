@@ -30,6 +30,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs_py import point_cloud2
+from std_msgs.msg import String
 
 
 VALID_DEFECT_TYPES = ('crack', 'corrosion', 'biofouling', 'none')
@@ -620,6 +621,7 @@ class DefectDetectorNode(Node):
         self.create_subscription(PointCloud2, lidar_topic, self._on_lidar, qos_profile_sensor_data)
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
         self.defect_pub = self.create_publisher(DefectDetection, out_topic, 10)
+        self.defect_summary_pub = self.create_publisher(String, '/inspect_surface/summary', 10)
 
         self.get_logger().info(
             f'defect_detector_node ready (backend={self.active_backend}, '
@@ -703,6 +705,9 @@ class DefectDetectorNode(Node):
             out_msg.position = Point(x=wx, y=wy, z=wz)
             out_msg.standoff_distance = float(standoff)
             self.defect_pub.publish(out_msg)
+            self.defect_summary_pub.publish(String(
+                data=f'[LiDAR] {defect_type.upper()} ({conf * 100:.0f}%) @ ({wx:.1f}, {wy:.1f}, {wz:.1f}) d={standoff:.2f}m'
+            ))
             self._last_lidar_pub_ns = now_ns
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /lidar/points PointCloud2: {exc}')
@@ -753,6 +758,9 @@ class DefectDetectorNode(Node):
         out_msg.position = Point(x=wx, y=wy, z=wz)
         out_msg.standoff_distance = float(self._latest_standoff)
         self.defect_pub.publish(out_msg)
+        self.defect_summary_pub.publish(String(
+            data=f'[CAM] {result.defect_type.upper()} ({result.confidence * 100:.0f}%) @ ({wx:.1f}, {wy:.1f}, {wz:.1f}) d={self._latest_standoff:.2f}m'
+        ))
 
 
 def main(args=None) -> None:

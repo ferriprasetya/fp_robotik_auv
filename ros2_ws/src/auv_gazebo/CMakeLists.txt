@@ -70,7 +70,15 @@ if(GZ_GUI_LIBS)
     src/CameraFollowToggle.qrc
   )
   target_link_libraries(CameraFollowToggle ${GZ_GUI_LIBS})
-  install(TARGETS CameraFollowToggle
+
+  add_library(PidLidarMonitor SHARED
+    src/PidLidarMonitor.hh
+    src/PidLidarMonitor.cc
+    src/PidLidarMonitor.qrc
+  )
+  target_link_libraries(PidLidarMonitor ${GZ_GUI_LIBS})
+
+  install(TARGETS CameraFollowToggle PidLidarMonitor
     LIBRARY DESTINATION lib/${PROJECT_NAME}
   )
 endif()

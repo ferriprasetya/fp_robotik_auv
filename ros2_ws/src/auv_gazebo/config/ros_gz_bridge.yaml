@@ -62,6 +62,31 @@
   gz_type_name: "gz.msgs.LaserScan"
   direction: GZ_TO_ROS
 
+# --- PID & APF Telemetry (ROS 2 -> Gazebo GUI Monitor) ---
+- ros_topic_name: "/pid/error"
+  gz_topic_name: "/bluerov2/pid/error"
+  ros_type_name: "geometry_msgs/msg/Vector3"
+  gz_type_name: "gz.msgs.Vector3d"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/pid/apf_force"
+  gz_topic_name: "/bluerov2/pid/apf_force"
+  ros_type_name: "geometry_msgs/msg/Vector3"
+  gz_type_name: "gz.msgs.Vector3d"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/pid/wrench"
+  gz_topic_name: "/bluerov2/pid/wrench"
+  ros_type_name: "geometry_msgs/msg/Vector3"
+  gz_type_name: "gz.msgs.Vector3d"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/inspect_surface/summary"
+  gz_topic_name: "/bluerov2/inspect_surface"
+  ros_type_name: "std_msgs/msg/String"
+  gz_type_name: "gz.msgs.StringMsg"
+  direction: ROS_TO_GZ
+
 # --- 8 Thrusters Actuation (ROS 2 -> Gazebo) ---
 - ros_topic_name: "/thrusters/cmd_1"
   gz_topic_name: "/model/bluerov2_heavy/joint/thruster_1_joint/cmd_thrust"

@@ -1,0 +1,5 @@
+<RCC version="1.0">
+  <qresource prefix="/PidLidarMonitor">
+    <file>PidLidarMonitor.qml</file>
+  </qresource>
+</RCC>
