@@ -16,9 +16,9 @@ class RlPolicyNode(Node):
     def __init__(self):
         super().__init__('rl_policy_node')
         models = Path(get_package_share_directory('auv_autonomy')) / 'models'
-        primary = self.declare_parameter('model_path', str(models / 'inspect_policy_s202.onnx')).value
+        primary = self.declare_parameter('model_path', str(models / 'inspect_policy.onnx')).value
         fallback = self.declare_parameter(
-            'fallback_path', str(models / 'inspect_policy_s202_fallback.onnx')
+            'fallback_path', str(primary)
         ).value
         self.switch_seconds = self.declare_parameter('switch_seconds', 40.0).value
         self.episode_seconds = self.declare_parameter('episode_seconds', 60.0).value
@@ -27,17 +27,20 @@ class RlPolicyNode(Node):
         self.limits = np.array([limits[key] for key in ('fx_max', 'fy_max', 'fz_max', 'tau_psi_max')])
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
-        self.sessions = [
-            ort.InferenceSession(path, sess_options=options, providers=['CPUExecutionProvider'])
-            for path in (primary, fallback)
-        ]
+        primary_sess = ort.InferenceSession(primary, sess_options=options, providers=['CPUExecutionProvider'])
+        fallback_sess = (
+            primary_sess
+            if str(fallback) == str(primary)
+            else ort.InferenceSession(fallback, sess_options=options, providers=['CPUExecutionProvider'])
+        )
+        self.sessions = [primary_sess, fallback_sess]
         self.started = None
         self.received = None
         self.switched = False
         self.publisher = self.create_publisher(WrenchStamped, '/cmd_wrench', 10)
         self.create_subscription(Float32MultiArray, '/rl/observation', self.on_observation, 10)
         self.create_timer(0.1, self.stop_if_stale)
-        self.get_logger().info(f'Loaded seed-202 policies: {primary}, {fallback}')
+        self.get_logger().info(f'Loaded RL policy: primary={primary}, fallback={fallback}')
 
     def publish(self, wrench, now):
         message = WrenchStamped()

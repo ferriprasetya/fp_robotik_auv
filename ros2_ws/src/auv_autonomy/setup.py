@@ -1,3 +1,4 @@
+from glob import glob
 from setuptools import find_packages, setup
 
 package_name = 'auv_autonomy'
@@ -9,10 +10,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name + '/models', [
-            'models/inspect_policy_s202.onnx',
-            'models/inspect_policy_s202_fallback.onnx',
-        ]),
+        ('share/' + package_name + '/models', sorted(glob('models/*.onnx'))),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

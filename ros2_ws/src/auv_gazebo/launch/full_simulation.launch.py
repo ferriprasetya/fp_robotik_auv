@@ -96,6 +96,9 @@ def launch_setup(context, *args, **kwargs):
             "marine_life_preset": marine_life_preset,
             "marine_life_seed": marine_life_seed,
             "seed": seed,
+            "spawn_x": LaunchConfiguration("spawn_x").perform(context),
+            "spawn_y": LaunchConfiguration("spawn_y").perform(context),
+            "spawn_z": LaunchConfiguration("spawn_z").perform(context),
         }.items(),
     )
 
@@ -122,6 +125,16 @@ def launch_setup(context, *args, **kwargs):
     delayed_actions = [lowlevel_launch, perception_launch]
     if use_rl:
         python = LaunchConfiguration("rl_python").perform(context)
+        rl_model = LaunchConfiguration("rl_model").perform(context).strip()
+        rl_params = {
+            "use_sim_time": use_sim_time.lower() == "true",
+            "contract_path": contract_path,
+        }
+        if rl_model:
+            autonomy_models = Path(get_package_share_directory("auv_autonomy")) / "models"
+            resolved_model = Path(rl_model) if Path(rl_model).is_absolute() else (autonomy_models / rl_model)
+            rl_params["model_path"] = str(resolved_model)
+            rl_params["fallback_path"] = str(resolved_model)
         delayed_actions.extend([
             Node(
                 package="auv_autonomy", executable="sensor_processor_node", output="screen",
@@ -130,10 +143,7 @@ def launch_setup(context, *args, **kwargs):
             Node(
                 package="auv_autonomy", executable="rl_policy_node", output="screen",
                 prefix=shlex.quote(python) if python else None,
-                parameters=[{
-                    "use_sim_time": use_sim_time.lower() == "true",
-                    "contract_path": contract_path,
-                }],
+                parameters=[rl_params],
             ),
         ])
 
@@ -186,6 +196,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("controller", default_value="pid", choices=["pid", "rl"]),
         DeclareLaunchArgument(
+            "rl_model",
+            default_value="inspect_policy.onnx",
+            description="ONNX policy filename in auv_autonomy/models (or absolute path) for controller:=rl.",
+        ),
+        DeclareLaunchArgument(
             "rl_python", default_value="",
             description="Optional Python interpreter with ONNX Runtime for the RL policy node.",
         ),
@@ -233,5 +248,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("target_x", default_value=""),
         DeclareLaunchArgument("target_y", default_value=""),
         DeclareLaunchArgument("target_z", default_value=""),
+        DeclareLaunchArgument("spawn_x", default_value=""),
+        DeclareLaunchArgument("spawn_y", default_value=""),
+        DeclareLaunchArgument("spawn_z", default_value=""),
         OpaqueFunction(function=launch_setup),
     ])
