@@ -158,7 +158,7 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Track A (CNN)** | **Anggota 4** | Capture dataset `oil_rig.sdf` (+ negatif ikan/karang) & retrain CNN | `defect_cnn.onnx`, `training_metrics.json` | `PENDING` | - |
 | **Fase 0 (RL Env)** | **Anggota 5 & 6** | Update `SubmergedInspectEnv` (Oil Rig + LiDAR 360° + Marine Life + Waves) | Env freeze + 4 config YAML (`O_t ∈ R^40`) | `DONE` | Verified `check_env()` + ONNX |
-| **RL Worker 1** | **Anggota 6** | Main **SAC** (Seed `42`, `--dr`) | `best_model.zip` → `inspect_policy.onnx` | `DONE` | `2.0M SAC (final_model): unseen_DR 95% (19/20) / 90% (36/40), 0 struct & 0 fish col, stress 90% (9/10), err=0.084–0.091m, ONNX 40-dim OK` |
+| **RL Worker 1** | **Anggota 6** | Main **SAC** (Seed `42`, `--dr`) | `best_model.zip` → `inspect_policy.onnx` | `DONE` | `2.0M SAC (best_model @ 1.65M): 54/60 (90.0%) unseen DR (200–239: 36/40, 3000–3019: 18/20), pipe_gap 16/16 (100%), 0/60 struct col, SK_RMSE=0.114m, ONNX 40-dim OK` |
 | **RL Worker 2** | **Anggota 5** | Main **SAC** (Seed `101`, `--dr`) | `best_model.zip` (multi-seed) | `PENDING` | - |
 | **RL Worker 3** | **Anggota 1** | Spesialis Celah Pipa (*Tight Pipe-Gap / Bracing*, **SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 4** | **Anggota 2** | Robustness Gelombang & Marine Life Stress (**SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
