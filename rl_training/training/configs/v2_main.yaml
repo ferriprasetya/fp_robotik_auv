@@ -1,0 +1,44 @@
+# Fase 0 Locked Config — Main Oil Rig + 360-deg LiDAR + Java Sea Waves + Marine Life
+# Used by: Worker 1 (Anggota 6, SAC s42), Worker 2 (Anggota 5, SAC s101),
+#          Worker 5 (Anggota 3, PPO s42/s101), Worker 7 (Optional SAC s202)
+
+algorithm: "sac"
+seed: 42
+total_timesteps: 1200000
+enable_dr: true
+run_tag: "v2_main"
+
+env:
+  world_mode: "oil_rig"
+  enable_lidar: true
+  enable_fish: true
+  fish_density: "standard"
+  pipe_gap_prob: 0.35
+  stress_scale: 1.0
+  max_steps: 1200
+
+reward_weights:
+  w1_progress: 25.0
+  w2_heading: 0.15
+  w3_standoff: 0.15
+  w4_action: 0.01
+  w5_proximity: 0.8
+  r_station: 2.0
+  r_collision: 120.0
+
+hyperparams:
+  learning_rate: 3.0e-4
+  batch_size: 256
+  buffer_size: 300000
+  learning_starts: 5000
+  gamma: 0.99
+  net_arch: [256, 256]
+
+tracking:
+  tensorboard_log_dir: "logs/tensorboard"
+  wandb:
+    enabled: false
+    project: "auv-offshore-inspection-rl"
+    entity: null
+    run_name_prefix: "inspect_policy"
+

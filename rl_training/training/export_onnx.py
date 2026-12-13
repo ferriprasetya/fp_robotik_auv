@@ -17,7 +17,7 @@ DEFAULT_OUTPUT = REPO_ROOT / 'ros2_ws' / 'src' / 'auv_autonomy' / 'models' / 'in
 
 
 class SacOnnxActor(nn.Module):
-    """Deterministic SAC actor wrapper mapping (B, 24) -> (B, 4) in [-1, 1]."""
+    """Deterministic SAC actor wrapper mapping (B, obs_dim) -> (B, 4) in [-1, 1]."""
 
     def __init__(self, policy: nn.Module) -> None:
         super().__init__()
@@ -28,7 +28,7 @@ class SacOnnxActor(nn.Module):
 
 
 class PpoOnnxActor(nn.Module):
-    """Deterministic PPO actor wrapper mapping (B, 24) -> (B, 4) in [-1, 1]."""
+    """Deterministic PPO actor wrapper mapping (B, obs_dim) -> (B, 4) in [-1, 1]."""
 
     def __init__(self, policy: nn.Module) -> None:
         super().__init__()
@@ -106,17 +106,18 @@ def main() -> None:
     wrapper.eval()
 
     dummy_obs = torch.zeros((1, obs_dim), dtype=torch.float32)
-    torch.onnx.export(
-        wrapper,
-        dummy_obs,
-        str(output_path),
-        export_params=True,
-        opset_version=args.opset,
-        do_constant_folding=True,
-        input_names=['observation'],
-        output_names=['action'],
-        dynamic_axes={'observation': {0: 'batch_size'}, 'action': {0: 'batch_size'}},
-    )
+    export_kwargs = {
+        'export_params': True,
+        'opset_version': args.opset,
+        'do_constant_folding': True,
+        'input_names': ['observation'],
+        'output_names': ['action'],
+        'dynamic_axes': {'observation': {0: 'batch_size'}, 'action': {0: 'batch_size'}},
+    }
+    import inspect  # noqa: PLC0415
+    if 'dynamo' in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs['dynamo'] = False
+    torch.onnx.export(wrapper, dummy_obs, str(output_path), **export_kwargs)
     print(f"[Export] Saved {algo.upper()} policy to {output_path}")
     verify_onnx(output_path, model, obs_dim=obs_dim)
 

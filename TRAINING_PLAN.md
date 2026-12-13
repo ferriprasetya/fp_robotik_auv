@@ -13,7 +13,7 @@
 | **`auv_control_lowlevel`** (EKF + Thruster Allocator) | Anggota 3 | **DONE** | Berjalan di `full_simulation`; Anggota 3 dialihkan ke slot **Training RL**. |
 | **Baseline 6-DOF PID + APF 360°** (`baseline_pid_node`) | Anggota 4 | **DONE** | Sudah dikerjakan & terintegrasi dengan `/sonar` + `/lidar/points`. |
 | **Defect Detection CNN** (`defect_cnn.onnx`) | Anggota 4 | **PERLU RE-TRAINING** | Model lama dilatih pada `submerged_pier.sdf`. Harus dilatih ulang pada `oil_rig.sdf` + kelas negatif ikan/karang (**Track A**). |
-| **RL Offline Env** (`SubmergedInspectEnv`) | Anggota 5 | **PERLU UPDATE (Fase 0)** | Masih 1 silinder tunggal tanpa LiDAR 360° & tanpa marine life (**Fase 0**). |
+| **RL Offline Env** (`SubmergedInspectEnv`) | Anggota 5 | **DONE (Fase 0)** | Sudah di-upgrade ke `oil_rig` (multi-pipa, celah *conductor bay*, LiDAR 360° $O_t \in \mathbb{R}^{40}$, 7 spesies marine life, gelombang Laut Jawa). |
 | **Deep RL Policy** (`inspect_policy.onnx`) | Anggota 6 + Tim | **PERLU RE-TRAINING** | Model lama dilatih sebelum oil rig, celah pipa, LiDAR 360°, dan marine life (**Track B**). |
 | **`auv_autonomy`** (`mission_planner`, `sensor_processor`, `rl_policy`) | Anggota 7 | **STUB (BLOCKER)** | Wajib diselesaikan paralel agar `.onnx` bisa jalan *end-to-end* di Gazebo (**Track C**). |
 | **`evaluation/`** (`evaluate_bag.py`, RViz2, E1–E4 10 trials, video) | Anggota 8 | **STUB** | Wajib dilengkapi paralel untuk menghitung 6 metrik validasi README (**Track C**). |
@@ -54,24 +54,12 @@ Model saat ini ([defect_cnn.onnx](./ros2_ws/src/auv_perception_baseline/models/d
 
 ## 4. Track B — Training Ulang Deep RL Paralel (5–7 Orang)
 
-### 4.1 Fase 0 — Update & Freeze `SubmergedInspectEnv` (Gate Wajib | PIC: Anggota 5 & 6)
-Training RL paralel **dimulai setelah Fase 0 di-merge & di-pull oleh semua worker** agar semua eksperimen menggunakan versi environment yang persis sama:
-
-1. **Geometri Multi-Pipa Oil Rig ([submerged_inspect_env.py](./rl_training/envs/submerged_inspect_env.py)):**
-   * Perluas dari 1 silinder tunggal (`r=0.55 m`, seabed `-7.85 m`) ke struktur multi-pipa 3D sesuai [rig.obj](./ros2_ws/src/auv_gazebo/models/oil_rig/rig.obj):
-     * 8 kaki miring (*battered legs*, diameter `~1.2 m`), *horizontal framing* (`z ≈ -12 m`, `-38 m`), dan *diagonal X-bracing*.
-     * Skenario **celah pipa sempit** (*conductor bay* 3×6, jarak pusat `2.2–2.5 m`, celah bersih `~1.5–1.8 m` vs hull BlueROV2 `~0.6 m`).
-     * Rentang kedalaman kerja oil rig hingga `-40.15 m`.
-2. **Proksi 7 Spesies Marine Life:**
-   * Tambahkan *moving obstacles* (elipsoid/kapsul bergerak `0.15–1.8 m/s`, ukuran `0.25 m` hingga `8.5 m` sesuai [marine_life.yaml](./ros2_ws/src/auv_gazebo/config/marine_life.yaml)) ke raycast sensor dan deteksi kolisi, tanpa membocorkan koordinat ground-truth ikan ke observasi.
-3. **Sinkronisasi Fisika Gelombang & Arus Laut Jawa:**
-   * Pastikan `_update_offshore_current()` selaras dengan [dave_offshore_current.py](./ros2_ws/src/auv_gazebo/scripts/dave_offshore_current.py) & [java_sea_env_profile.json](./contracts/java_sea_env_profile.json) (termasuk konsistensi *depth clamp* di bawah `-9.573 m`).
-4. **Integrasi LiDAR 360° & Review Reward:**
-   * Tambahkan simulasi raycast **LiDAR 360°** (setara `/lidar/points` `360×16`, `0.15–12.0 m`) di `SubmergedInspectEnv` dan selaraskan dengan `sensor_processor_node` (Anggota 7).
-   * Kunci keputusan di [contracts/topics_contract.md](./contracts/topics_contract.md): apakah $O_t \in \mathbb{R}^{24}$ diperluas dengan sektor LiDAR 360° atau tetap 24-dim dengan LiDAR 360° sebagai *safety shield*.
-   * Sesuaikan `w3_standoff` & `w5_proximity` agar aturan *stand-off* `1.5 m` tidak konflik saat robot melintasi celah pipa `1.5–1.8 m`.
-5. **Verifikasi & Freeze:**
-   * Lulus `check_env()` Stable-Baselines3, siapkan config YAML per worker di `rl_training/training/configs/`, lalu kunci commit/tag dasar sebelum seluruh tim `git pull`.
+### 4.1 Fase 0 — Update & Freeze `SubmergedInspectEnv` (**DONE — SIAP TRAINING PARALEL**)
+Seluruh checklist Fase 0 sudah selesai diimplementasikan dan terverifikasi (`check_env()`, benchmark FPS, smoke training SAC/PPO, dan export ONNX 40-dim):
+* **Kontrak Observasi v2 Terkunci ([contracts/topics_contract.md](./contracts/topics_contract.md)):** $O_t \in \mathbb{R}^{40}$ (`0..2` relatif target, `3..4` heading error, `5..8` vel/yaw rate, `9..23` 15 sektor sonar depan `6.0 m`, `24..39` **16 sektor LiDAR 360° `12.0 m`**). Mode legacy 24-dim (`enable_lidar=False`) tetap kompatibel.
+* **Geometri Multi-Pipa Oil Rig ([submerged_inspect_env.py](./rl_training/envs/submerged_inspect_env.py)):** 8 kaki miring (*battered legs*), *horizontal framing* (`z=-12,-38`), *diagonal X-bracing*, dan *conductor pipe bay* 3×6 (celah bersih `~1.7–1.8 m`) dengan adaptasi *stand-off* (`0.85 m`) & *proximity* (`0.65 m`) saat di celah pipa.
+* **Proksi 7 Spesies Marine Life:** `whale`, `shark`, `dolphin`, `manta_ray`, `medium_fish_1/2`, `small_fish` (`0.15–1.8 m/s`, `standard` & `stress_test`) masuk ke raycast sonar + LiDAR 360° serta deteksi kolisi (`structure_collision` & `fish_collision` tercatat terpisah).
+* **4 Config YAML Siap Pakai:** `v2_main.yaml`, `v2_pipe_gap.yaml`, `v2_stress.yaml`, dan `v2_nodr.yaml` di `rl_training/training/configs/`.
 
 ### 4.2 Matriks Pembagian Slot Training RL Paralel (Sisa Anggota Selain Anggota 4)
 
@@ -85,19 +73,32 @@ Training RL paralel **dimulai setelah Fase 0 di-merge & di-pull oleh semua worke
 | **Worker 6** | **Anggota 8** | **Ablation E4 — Without DR** | **SAC** | `42` | `--no-dr` | Menghasilkan `inspect_policy_nodr.onnx` untuk E4 (dijalankan sambil coding `evaluate_bag.py`) | CPU / GPU |
 | **Worker 7** *(Opsional)* | **Anggota 7** *(atau estafet Anggota 1/3)* | **Main Policy — Seed 3 / Ablation No-Fish** | **SAC** | `202` | `--dr` | Melengkapi 3 random seeds Main SAC *(prioritas utama Anggota 7 tetap menyelesaikan `auv_autonomy`)* | CPU / GPU |
 
-### 4.3 Perintah Eksekusi Standar ([train.py](./rl_training/training/train.py))
+### 4.3 Perintah Eksekusi Siap Pakai ([train.py](./rl_training/training/train.py))
 ```bash
 git pull origin main
 cd rl_training && source .venv/bin/activate
 
-# SAC dengan DR (Worker 1, 2, 3, 4, 7)
-python training/train.py --config training/configs/<config_slot>.yaml --algo sac --seed <seed> --dr --n-envs 4
+# Worker 1 (Anggota 6) — Main SAC Seed 42
+python training/train.py --config training/configs/v2_main.yaml --algo sac --seed 42 --dr --n-envs 4
 
-# PPO di CPU (Worker 5 — Anggota 3)
-python training/train.py --config training/configs/<config_slot>.yaml --algo ppo --seed 42 --dr --n-envs 8 --device cpu
+# Worker 2 (Anggota 5) — Main SAC Seed 101
+python training/train.py --config training/configs/v2_main.yaml --algo sac --seed 101 --dr --n-envs 4
 
-# Ablation Without DR (Worker 6 — Anggota 8)
-python training/train.py --config training/configs/<config_slot>.yaml --algo sac --seed 42 --no-dr --n-envs 4
+# Worker 3 (Anggota 1) — Spesialis Celah Pipa (Tight Pipe-Gap / Bracing)
+python training/train.py --config training/configs/v2_pipe_gap.yaml --algo sac --seed 42 --dr --n-envs 4
+
+# Worker 4 (Anggota 2) — Robustness Gelombang & Marine Life Stress-Test
+python training/train.py --config training/configs/v2_stress.yaml --algo sac --seed 42 --dr --n-envs 4
+
+# Worker 5 (Anggota 3) — Pembanding PPO (CPU)
+python training/train.py --config training/configs/v2_main.yaml --algo ppo --seed 42 --dr --n-envs 8 --device cpu --total-timesteps 2000000
+python training/train.py --config training/configs/v2_main.yaml --algo ppo --seed 101 --dr --n-envs 8 --device cpu --total-timesteps 2000000
+
+# Worker 6 (Anggota 8) — Ablation E4 Without DR
+python training/train.py --config training/configs/v2_nodr.yaml --algo sac --seed 42 --no-dr --n-envs 4
+
+# Worker 7 (Opsional — Anggota 7 / Estafet) — Main SAC Seed 202
+python training/train.py --config training/configs/v2_main.yaml --algo sac --seed 202 --dr --n-envs 4
 
 # Monitoring lokal
 tensorboard --logdir logs/tensorboard
@@ -154,7 +155,7 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | Track / Worker | PIC | Fokus Pekerjaan | Output Utama | Status | Metrik / Link |
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Track A (CNN)** | **Anggota 4** | Capture dataset `oil_rig.sdf` (+ negatif ikan/karang) & retrain CNN | `defect_cnn.onnx`, `training_metrics.json` | `PENDING` | - |
-| **Fase 0 (RL Env)** | **Anggota 5 & 6** | Update `SubmergedInspectEnv` (Oil Rig + LiDAR 360° + Marine Life + Waves) | Env freeze + config YAML | `PENDING` | - |
+| **Fase 0 (RL Env)** | **Anggota 5 & 6** | Update `SubmergedInspectEnv` (Oil Rig + LiDAR 360° + Marine Life + Waves) | Env freeze + 4 config YAML (`O_t ∈ R^40`) | `DONE` | Verified `check_env()` + ONNX |
 | **RL Worker 1** | **Anggota 6** | Main **SAC** (Seed `42`, `--dr`) | `best_model.zip` → `inspect_policy.onnx` | `PENDING` | - |
 | **RL Worker 2** | **Anggota 5** | Main **SAC** (Seed `101`, `--dr`) | `best_model.zip` (multi-seed) | `PENDING` | - |
 | **RL Worker 3** | **Anggota 1** | Spesialis Celah Pipa (*Tight Pipe-Gap / Bracing*, **SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |

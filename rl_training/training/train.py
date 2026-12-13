@@ -1,6 +1,9 @@
 """Training entry point for SAC / PPO inspect_policy (PIC: Anggota 6).
 
-Supports TensorBoard (default, local) and optional Weights & Biases (W&B) tracking.
+Supports TensorBoard (default, local) and optional Weights & Biases (W&B) tracking,
+plus v2 locked oil_rig environment (360-deg LiDAR, tight pipe gaps, 7-species marine life,
+and Copernicus Java Sea waves/currents).
+
 Run TensorBoard with:
     tensorboard --logdir rl_training/logs/tensorboard
 """
@@ -8,7 +11,7 @@ Run TensorBoard with:
 import argparse
 from pathlib import Path
 import sys
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback, EvalCallback
@@ -27,6 +30,7 @@ from envs import SubmergedInspectEnv  # noqa: E402
 def make_env(
     reward_weights: Dict[str, float],
     enable_dr: bool,
+    env_cfg: Dict[str, Any],
     rank: int,
     seed: int,
 ) -> Callable[[], Monitor]:
@@ -36,9 +40,19 @@ def make_env(
         env = SubmergedInspectEnv(
             reward_weights=reward_weights,
             enable_dr=enable_dr,
+            config=env_cfg,
         )
         env.reset(seed=seed + rank)
-        return Monitor(env, info_keywords=('is_success', 'collision', 'waypoint_index'))
+        return Monitor(
+            env,
+            info_keywords=(
+                'is_success',
+                'collision',
+                'structure_collision',
+                'fish_collision',
+                'waypoint_index',
+            ),
+        )
 
     return _init
 
@@ -50,8 +64,15 @@ def build_model(
     tb_dir: Path,
     seed: int,
     device: str,
+    resume_path: Optional[str] = None,
 ):
-    """Instantiate SB3 SAC or PPO model from YAML config."""
+    """Instantiate or resume SB3 SAC or PPO model from YAML config."""
+    if resume_path:
+        cls = SAC if algo == 'sac' else PPO
+        model = cls.load(resume_path, env=env, device=device)
+        model.tensorboard_log = str(tb_dir)
+        return model
+
     hp = cfg['hyperparams']
     net_arch = hp.get('net_arch', [256, 256])
 
@@ -98,7 +119,7 @@ def main() -> None:
     parser.add_argument(
         '--config',
         type=str,
-        default=str(Path(__file__).resolve().parent / 'configs' / 'default_config.yaml'),
+        default=str(Path(__file__).resolve().parent / 'configs' / 'v2_main.yaml'),
     )
     parser.add_argument('--seed', type=int, default=None, help='Override random seed')
     parser.add_argument('--algo', type=str, choices=['sac', 'ppo'], default=None)
@@ -111,6 +132,34 @@ def main() -> None:
         default=None,
         help='Override enable_dr (--dr / --no-dr) for ablation',
     )
+    parser.add_argument(
+        '--world-mode',
+        type=str,
+        choices=['oil_rig', 'submerged_pier'],
+        default=None,
+        help='Override env world_mode',
+    )
+    parser.add_argument(
+        '--lidar',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='Override enable_lidar (--lidar / --no-lidar)',
+    )
+    parser.add_argument(
+        '--fish',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='Override enable_fish (--fish / --no-fish)',
+    )
+    parser.add_argument(
+        '--fish-density',
+        type=str,
+        choices=['standard', 'stress_test', 'controlled_encounter'],
+        default=None,
+        help='Override marine life density preset',
+    )
+    parser.add_argument('--run-tag', type=str, default=None, help='Optional suffix tag for run_name')
+    parser.add_argument('--resume', type=str, default=None, help='Path to SB3 .zip checkpoint to resume')
     parser.add_argument('--wandb', action='store_true', help='Enable W&B tracking')
     args = parser.parse_args()
 
@@ -123,12 +172,24 @@ def main() -> None:
     enable_dr = cfg['enable_dr'] if args.dr is None else args.dr
     set_random_seed(seed)
 
+    env_cfg: Dict[str, Any] = dict(cfg.get('env', {}))
+    if args.world_mode is not None:
+        env_cfg['world_mode'] = args.world_mode
+    if args.lidar is not None:
+        env_cfg['enable_lidar'] = args.lidar
+    if args.fish is not None:
+        env_cfg['enable_fish'] = args.fish
+    if args.fish_density is not None:
+        env_cfg['fish_density'] = args.fish_density
+
     tb_dir = RL_TRAINING_DIR / cfg['tracking']['tensorboard_log_dir']
     tb_dir.mkdir(parents=True, exist_ok=True)
 
     wandb_cfg = cfg['tracking']['wandb']
     use_wandb = args.wandb or bool(wandb_cfg.get('enabled', False))
-    run_name = f"{wandb_cfg['run_name_prefix']}_{algo}_dr{int(enable_dr)}_s{seed}"
+    tag = args.run_tag or cfg.get('run_tag', '')
+    tag_part = f'_{tag}' if tag else ''
+    run_name = f"{wandb_cfg['run_name_prefix']}{tag_part}_{algo}_dr{int(enable_dr)}_s{seed}"
 
     ckpt_dir = RL_TRAINING_DIR / 'checkpoints' / run_name
     ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -139,7 +200,9 @@ def main() -> None:
         'seed': seed,
         'total_timesteps': total_timesteps,
         'enable_dr': enable_dr,
+        'env': env_cfg,
         'n_envs': args.n_envs,
+        'run_tag': tag,
     }
     with open(ckpt_dir / 'run_config.yaml', 'w', encoding='utf-8') as f:
         yaml.safe_dump(resolved_cfg, f, sort_keys=False)
@@ -157,16 +220,17 @@ def main() -> None:
         )
 
     env_fns = [
-        make_env(cfg['reward_weights'], enable_dr, rank=i, seed=seed)
+        make_env(cfg['reward_weights'], enable_dr, env_cfg, rank=i, seed=seed)
         for i in range(args.n_envs)
     ]
     vec_cls = SubprocVecEnv if args.n_envs > 1 else DummyVecEnv
     train_env = vec_cls(env_fns)
-    # Normalize rewards only so raw 24-dim observations match ROS 2 sensor_processor_node
+    # Normalize rewards only so raw observations match ROS 2 sensor_processor_node
     train_env = VecNormalize(train_env, norm_obs=False, norm_reward=True, clip_reward=10.0)
 
+    eval_env_cfg = dict(env_cfg)
     eval_env = DummyVecEnv(
-        [make_env(cfg['reward_weights'], enable_dr=False, rank=99, seed=seed)]
+        [make_env(cfg['reward_weights'], enable_dr=False, env_cfg=eval_env_cfg, rank=99, seed=seed)]
     )
     eval_env = VecNormalize(eval_env, training=False, norm_obs=False, norm_reward=False)
 
@@ -195,8 +259,12 @@ def main() -> None:
         callbacks.append(WandbCallback(verbose=1))
 
     device = 'cpu' if (args.device == 'auto' and algo == 'ppo') else args.device
-    model = build_model(algo, train_env, cfg, tb_dir, seed, device)
-    print(f"[Train] run={run_name} | algo={algo.upper()} | dr={enable_dr} | envs={args.n_envs}")
+    model = build_model(algo, train_env, cfg, tb_dir, seed, device, resume_path=args.resume)
+    obs_dim = train_env.observation_space.shape[0]
+    print(
+        f"[Train] run={run_name} | algo={algo.upper()} | obs_dim={obs_dim} | "
+        f"world={env_cfg.get('world_mode', 'submerged_pier')} | dr={enable_dr} | envs={args.n_envs}"
+    )
     print(f"[Tracking] tensorboard_log={tb_dir} | checkpoints={ckpt_dir}")
 
     try:

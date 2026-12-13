@@ -1,0 +1,43 @@
+# Fase 0 Locked Config — E4 Ablation Without Domain Randomization (--no-dr)
+# Used by: Worker 6 (Anggota 8, SAC s42) -> inspect_policy_nodr.onnx
+
+algorithm: "sac"
+seed: 42
+total_timesteps: 1000000
+enable_dr: false
+run_tag: "v2_nodr"
+
+env:
+  world_mode: "oil_rig"
+  enable_lidar: true
+  enable_fish: true
+  fish_density: "standard"
+  pipe_gap_prob: 0.35
+  stress_scale: 1.0
+  max_steps: 1200
+
+reward_weights:
+  w1_progress: 25.0
+  w2_heading: 0.15
+  w3_standoff: 0.15
+  w4_action: 0.01
+  w5_proximity: 0.8
+  r_station: 2.0
+  r_collision: 120.0
+
+hyperparams:
+  learning_rate: 3.0e-4
+  batch_size: 256
+  buffer_size: 300000
+  learning_starts: 5000
+  gamma: 0.99
+  net_arch: [256, 256]
+
+tracking:
+  tensorboard_log_dir: "logs/tensorboard"
+  wandb:
+    enabled: false
+    project: "auv-offshore-inspection-rl"
+    entity: null
+    run_name_prefix: "inspect_policy"
+

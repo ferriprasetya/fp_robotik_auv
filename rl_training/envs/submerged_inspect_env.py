@@ -1,4 +1,13 @@
-"""Offline 6-DOF BlueROV2 inspection environment for Gymnasium."""
+"""Offline 6-DOF BlueROV2 inspection environment for Gymnasium.
+
+Supports both:
+  - Legacy single-pillar mode (`world_mode="submerged_pier"`, O_t in R^24)
+  - Locked v2 offshore oil rig mode (`world_mode="oil_rig"`, O_t in R^40 with 360-deg LiDAR,
+    multi-pipe battered legs, horizontal/diagonal X-bracing, 3x6 tight conductor pipe bay,
+    7-species dynamic marine life obstacles, and Copernicus Java Sea waves/currents).
+"""
+
+from __future__ import annotations
 
 import json
 from math import atan2, cos, exp, hypot, pi, sin
@@ -25,20 +34,202 @@ DEFAULT_JAVA_SEA_PROFILE_PATH = (
     Path(__file__).resolve().parents[2] / 'contracts/java_sea_env_profile.json'
 )
 
-# Shaft and sensor geometry from the Gazebo inspection world and BlueROV2 SDF.
+# Legacy single-pillar geometry (submerged_pier.sdf)
 PIER_CENTER = np.array([3.0, 0.0, -3.65])
 PIER_RADIUS = 0.55
 PIER_HALF_HEIGHT = 3.5
+PIER_SEABED_Z = -7.85
+
+# Oil rig geometry (oil_rig.sdf / rig.obj)
+OIL_RIG_SEABED_Z = -40.15
+
+# Sensor mounting offsets in base_link (bluerov2_heavy.sdf)
 SONAR_OFFSET = np.array([0.156437, 0.0, 0.195842])
 SONAR_MIN_RANGE = 0.10
-SEABED_Z = -7.85
+LIDAR_OFFSET = np.array([0.0, 0.0, 0.22])
+LIDAR_MIN_RANGE = 0.15
+LIDAR_MAX_RANGE = 12.0
+LIDAR_AZIMUTH_BINS = 16
+LIDAR_ELEVATION_RAYS = 3
 HULL_RADIUS = 0.30
+
+# 7 marine life species calibrated from ros2_ws/src/auv_gazebo/config/marine_life.yaml
+# (name, radius_min, radius_max, speed_min, speed_max, weight)
+MARINE_SPECIES = (
+    ('whale', 1.40, 2.20, 0.40, 0.90, 0.08),
+    ('shark', 0.60, 1.00, 0.60, 1.50, 0.14),
+    ('dolphin', 0.50, 0.80, 0.80, 1.80, 0.08),
+    ('manta_ray', 0.45, 0.70, 0.35, 0.85, 0.08),
+    ('medium_fish_1', 0.25, 0.42, 0.25, 1.10, 0.14),
+    ('medium_fish_2', 0.25, 0.42, 0.25, 1.10, 0.14),
+    ('small_fish', 0.12, 0.22, 0.15, 1.00, 0.34),
+)
+MARINE_SPECIES_WEIGHTS = np.array([s[5] for s in MARINE_SPECIES], dtype=np.float64)
+MARINE_SPECIES_WEIGHTS /= MARINE_SPECIES_WEIGHTS.sum()
+
+FISH_DENSITY_PRESETS = {
+    'standard': {'count': 4, 'crossing_prob': 0.45},
+    'stress_test': {'count': 8, 'crossing_prob': 0.75},
+    'controlled_encounter': {'count': 2, 'crossing_prob': 1.00},
+}
 
 
 def _skew(vector: np.ndarray) -> np.ndarray:
     """Return the matrix for the cross product with vector."""
     x, y, z = vector
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+
+
+def _build_oil_rig_segments() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build 3D pipe/capsule segments (A, B, R) approximating oil_rig/rig.obj underwater jacket.
+
+    Includes:
+      - 8 battered main legs (x in [-14.2..-17.8, +14.2..+17.8], y in {-31, -9, +9, +31}, z in [0, -40.15])
+      - Horizontal framing beams at z = -12.0 m and z = -38.0 m
+      - Diagonal X-bracing between tiers on west/east and transverse frames
+      - 3x6 = 18 vertical conductor pipes in x in {3.5, 6.0, 8.5}, y in [13.0..25.0] (clear gap ~1.7-1.8 m)
+    """
+    seg_a: list[list[float]] = []
+    seg_b: list[list[float]] = []
+    seg_r: list[float] = []
+
+    def add(p0: tuple[float, float, float], p1: tuple[float, float, float], r: float) -> None:
+        seg_a.append([float(p0[0]), float(p0[1]), float(p0[2])])
+        seg_b.append([float(p1[0]), float(p1[1]), float(p1[2])])
+        seg_r.append(float(r))
+
+    def leg_xy(sx: float, sy: float, z: float) -> tuple[float, float]:
+        # Linear batter from z=0 (x=14.2, y=9/30) to z=-40 (x=17.8, y=9/32)
+        frac = min(1.0, max(0.0, -z / 40.0))
+        x = sx * (14.2 + 3.6 * frac)
+        y_base = 9.0 if abs(sy) < 1.5 else 30.0
+        y_slope = 0.0 if abs(sy) < 1.5 else 2.0
+        y = (1.0 if sy > 0 else -1.0) * (y_base + y_slope * frac)
+        return x, y
+
+    # 1. 8 battered jacket legs
+    for sx in (-1.0, 1.0):
+        for sy in (-2.0, -1.0, 1.0, 2.0):
+            x0, y0 = leg_xy(sx, sy, 0.0)
+            x1, y1 = leg_xy(sx, sy, OIL_RIG_SEABED_Z)
+            add((x0, y0, 0.0), (x1, y1, OIL_RIG_SEABED_Z), 0.60)
+
+    # 2. Horizontal framing beams at z = -12.0 and z = -38.0
+    for z_tier in (-12.0, -38.0):
+        # Transverse beams (west <-> east)
+        for sy in (-2.0, -1.0, 1.0, 2.0):
+            p_w = (*leg_xy(-1.0, sy, z_tier), z_tier)
+            p_e = (*leg_xy(1.0, sy, z_tier), z_tier)
+            add(p_w, p_e, 0.38)
+        # Longitudinal beams along west and east faces
+        for sx in (-1.0, 1.0):
+            for sy0, sy1 in ((-2.0, -1.0), (-1.0, 1.0), (1.0, 2.0)):
+                p0 = (*leg_xy(sx, sy0, z_tier), z_tier)
+                p1 = (*leg_xy(sx, sy1, z_tier), z_tier)
+                add(p0, p1, 0.38)
+
+    # 3. Diagonal X-bracing between z=0..-12 and z=-12..-38
+    for z_top, z_bot in ((0.0, -12.0), (-12.0, -38.0)):
+        # Side faces (west & east)
+        for sx in (-1.0, 1.0):
+            for sy0, sy1 in ((-2.0, -1.0), (-1.0, 1.0), (1.0, 2.0)):
+                t0 = (*leg_xy(sx, sy0, z_top), z_top)
+                t1 = (*leg_xy(sx, sy1, z_top), z_top)
+                b0 = (*leg_xy(sx, sy0, z_bot), z_bot)
+                b1 = (*leg_xy(sx, sy1, z_bot), z_bot)
+                add(t0, b1, 0.32)
+                add(t1, b0, 0.32)
+        # Inner transverse faces (y = -9 and y = +9)
+        for sy in (-1.0, 1.0):
+            tw = (*leg_xy(-1.0, sy, z_top), z_top)
+            te = (*leg_xy(1.0, sy, z_top), z_top)
+            bw = (*leg_xy(-1.0, sy, z_bot), z_bot)
+            be = (*leg_xy(1.0, sy, z_bot), z_bot)
+            add(tw, be, 0.32)
+            add(te, bw, 0.32)
+
+    # 4. 3x6 = 18 vertical conductor pipes (x in {3.5, 6.0, 8.5}, y in [13.0..25.0])
+    # Center-to-center spacing: 2.5 m (X), 2.4 m (Y); radius 0.35 m -> clear gap 1.7-1.8 m
+    for cx in (3.5, 6.0, 8.5):
+        for cy in (13.0, 15.4, 17.8, 20.2, 22.6, 25.0):
+            add((cx, cy, 0.0), (cx, cy, OIL_RIG_SEABED_Z), 0.35)
+
+    return (
+        np.asarray(seg_a, dtype=np.float64),
+        np.asarray(seg_b, dtype=np.float64),
+        np.asarray(seg_r, dtype=np.float64),
+    )
+
+
+def _ray_capsules_distances(
+    origin: np.ndarray,
+    directions: np.ndarray,
+    seg_a: np.ndarray,
+    seg_ab: np.ndarray,
+    seg_len_sq: np.ndarray,
+    seg_r: np.ndarray,
+    max_range: float,
+) -> np.ndarray:
+    """Vectorized ray vs finite-cylinder/capsule intersection for M rays and K segments.
+
+    Returns (M,) array of minimum hit distances clipped to max_range.
+    """
+    n_rays = directions.shape[0]
+    if seg_a.shape[0] == 0:
+        return np.full(n_rays, max_range, dtype=np.float64)
+
+    # Vector from segment start A to ray origin: (K, 3)
+    w0 = origin[None, :] - seg_a  # (K, 3)
+    # Segment unit axis u: (K, 3)
+    seg_len = np.sqrt(np.maximum(seg_len_sq, 1e-12))
+    u = seg_ab / seg_len[:, None]  # (K, 3)
+
+    # Project ray direction D (M, 3) and w0 (K, 3) onto plane perpendicular to u
+    # d_dot_u: (M, K)
+    d_dot_u = directions @ u.T
+    # w_dot_u: (K,)
+    w_dot_u = np.sum(w0 * u, axis=1)
+
+    # Quadratic coefficients for infinite cylinder: a*t^2 + 2*b*t + c = 0
+    # a = 1 - (d.u)^2   (since |d| = 1)
+    a = np.maximum(1.0 - d_dot_u * d_dot_u, 0.0)  # (M, K)
+    # b = d.w0 - (d.u)(w0.u)
+    b = (directions @ w0.T) - d_dot_u * w_dot_u[None, :]  # (M, K)
+    # c = |w0|^2 - (w0.u)^2 - r^2
+    c = np.sum(w0 * w0, axis=1) - w_dot_u * w_dot_u - seg_r * seg_r  # (K,)
+
+    disc = b * b - a * c[None, :]  # (M, K)
+    valid_cyl = (a > 1e-10) & (disc >= 0.0)
+    sqrt_disc = np.sqrt(np.maximum(disc, 0.0))
+    t_hit = (-b - sqrt_disc) / np.where(a > 1e-10, a, 1.0)  # (M, K)
+
+    # Check axial coordinate s along segment u: s = w0.u + t * (d.u) in [0, seg_len]
+    s_hit = w_dot_u[None, :] + t_hit * d_dot_u
+    valid_hit = valid_cyl & (t_hit >= 0.0) & (t_hit < max_range) & (s_hit >= 0.0) & (s_hit <= seg_len[None, :])
+    t_masked = np.where(valid_hit, t_hit, max_range)
+    return np.min(t_masked, axis=1)
+
+
+def _ray_spheres_distances(
+    origin: np.ndarray,
+    directions: np.ndarray,
+    centers: np.ndarray,
+    radii: np.ndarray,
+    max_range: float,
+) -> np.ndarray:
+    """Vectorized ray vs sphere intersection for M rays and F moving marine life obstacles."""
+    n_rays = directions.shape[0]
+    if centers.shape[0] == 0:
+        return np.full(n_rays, max_range, dtype=np.float64)
+
+    oc = origin[None, :] - centers  # (F, 3)
+    b = directions @ oc.T  # (M, F)
+    c = np.sum(oc * oc, axis=1) - radii * radii  # (F,)
+    disc = b * b - c[None, :]  # (M, F)
+    sqrt_disc = np.sqrt(np.maximum(disc, 0.0))
+    t_hit = -b - sqrt_disc
+    valid = (disc >= 0.0) & (t_hit >= 0.0) & (t_hit < max_range)
+    return np.min(np.where(valid, t_hit, max_range), axis=1)
 
 
 class SubmergedInspectEnv(gym.Env):
@@ -55,7 +246,23 @@ class SubmergedInspectEnv(gym.Env):
         super().__init__()
         if config is None:
             config = {}
-        self.enable_dr = enable_dr if enable_dr is not None else config.get('enable_dr', True)
+        self.enable_dr = enable_dr if enable_dr is not None else bool(config.get('enable_dr', True))
+        self.world_mode = str(config.get('world_mode', 'submerged_pier')).lower()
+        if self.world_mode not in ('submerged_pier', 'oil_rig'):
+            raise ValueError(f"Unsupported world_mode={self.world_mode!r}; use 'submerged_pier' or 'oil_rig'")
+
+        default_lidar = self.world_mode == 'oil_rig'
+        default_fish = self.world_mode == 'oil_rig'
+        self.enable_lidar = bool(config.get('enable_lidar', default_lidar))
+        self.enable_fish = bool(config.get('enable_fish', default_fish))
+        self.fish_density = str(config.get('fish_density', 'standard')).lower()
+        if self.fish_density not in FISH_DENSITY_PRESETS:
+            raise ValueError(
+                f"Unknown fish_density={self.fish_density!r}; expected one of {sorted(FISH_DENSITY_PRESETS)}"
+            )
+        self.pipe_gap_prob = float(config.get('pipe_gap_prob', 0.35 if self.world_mode == 'oil_rig' else 0.0))
+        self.stress_scale = float(config.get('stress_scale', 1.0))
+
         self.reward_weights = DEFAULT_REWARD_WEIGHTS.copy()
         self.reward_weights.update(config.get('reward_weights', {}))
         if reward_weights is not None:
@@ -82,6 +289,7 @@ class SubmergedInspectEnv(gym.Env):
         default_mode = 'java_sea' if self._java_sea_profile is not None else 'legacy'
         self._default_offshore_mode = str(config.get('offshore_mode', default_mode))
         self._active_offshore_mode = self._default_offshore_mode
+
         self._cog = np.array(robot['cog'], dtype=float)
         self._cob = np.array(robot['cob'], dtype=float)
         cog_skew = _skew(self._cog)
@@ -100,38 +308,211 @@ class SubmergedInspectEnv(gym.Env):
         self._wrench_limits = np.array([
             limits['fx_max'], limits['fy_max'], limits['fz_max'], limits['tau_psi_max'],
         ])
-        self._ideal_standoff = inspection['ideal_standoff_distance']
-        self._minimum_standoff = inspection['standoff_min']
-        self._position_tolerance = inspection['station_keep_error_tol']
+        self._ideal_standoff = float(inspection['ideal_standoff_distance'])
+        self._minimum_standoff = float(inspection['standoff_min'])
+        self._position_tolerance = float(inspection['station_keep_error_tol'])
         self._station_steps_required = int(np.ceil(inspection['station_keep_duration'] / self.dt))
-        self._sonar_max_range = inspection['sonar_max_range']
+        self._sonar_max_range = float(inspection['sonar_max_range'])
+        self._seabed_z = OIL_RIG_SEABED_Z if self.world_mode == 'oil_rig' else PIER_SEABED_Z
 
-        # One ray per sector, in elevation-major order as on the simulated sonar.
+        # Precompute oil rig 3D segments once
+        if self.world_mode == 'oil_rig':
+            self._seg_a, self._seg_b, self._seg_r = _build_oil_rig_segments()
+            self._seg_ab = self._seg_b - self._seg_a
+            self._seg_len_sq = np.sum(self._seg_ab * self._seg_ab, axis=1)
+            self._seg_mid = 0.5 * (self._seg_a + self._seg_b)
+            self._seg_half_len = 0.5 * np.sqrt(self._seg_len_sq) + self._seg_r
+        else:
+            self._seg_a = np.empty((0, 3), dtype=np.float64)
+            self._seg_b = np.empty((0, 3), dtype=np.float64)
+            self._seg_r = np.empty((0,), dtype=np.float64)
+            self._seg_ab = np.empty((0, 3), dtype=np.float64)
+            self._seg_len_sq = np.empty((0,), dtype=np.float64)
+            self._seg_mid = np.empty((0, 3), dtype=np.float64)
+            self._seg_half_len = np.empty((0,), dtype=np.float64)
+
+        # Front 15-sector sonar rays (elevation-major: 3 x 5)
         azimuth = np.linspace(-pi / 3, pi / 3, inspection['sonar_azimuth_bins'])
         elevation = np.linspace(-pi / 12, pi / 12, inspection['sonar_elevation_bins'])
-        azimuth, elevation = np.meshgrid(azimuth, elevation)
+        az_grid, el_grid = np.meshgrid(azimuth, elevation)
         self._sonar_rays = np.column_stack((
-            (np.cos(elevation) * np.cos(azimuth)).ravel(),
-            (np.cos(elevation) * np.sin(azimuth)).ravel(),
-            np.sin(elevation).ravel(),
+            (np.cos(el_grid) * np.cos(az_grid)).ravel(),
+            (np.cos(el_grid) * np.sin(az_grid)).ravel(),
+            np.sin(el_grid).ravel(),
         ))
-        position_limit = self._sonar_max_range
+
+        # 360-deg LiDAR rays (16 horizontal bins x 3 vertical elevations within +-20 deg)
+        lidar_az = np.linspace(-pi, pi, LIDAR_AZIMUTH_BINS, endpoint=False) + (pi / LIDAR_AZIMUTH_BINS)
+        lidar_el = np.array([-pi / 12, 0.0, pi / 12], dtype=np.float64)
+        l_az, l_el = np.meshgrid(lidar_az, lidar_el)
+        self._lidar_rays = np.column_stack((
+            (np.cos(l_el) * np.cos(l_az)).ravel(),
+            (np.cos(l_el) * np.sin(l_az)).ravel(),
+            np.sin(l_el).ravel(),
+        ))
+
+        position_limit = LIDAR_MAX_RANGE if self.enable_lidar else self._sonar_max_range
+        sensor_bins = len(self._sonar_rays) + (LIDAR_AZIMUTH_BINS if self.enable_lidar else 0)
         self.observation_space = gym.spaces.Box(
             low=np.array([-position_limit] * 3 + [-1.0] * 2 + [-np.inf] * 4
-                         + [0.0] * len(self._sonar_rays), dtype=np.float32),
+                         + [0.0] * sensor_bins, dtype=np.float32),
             high=np.array([position_limit] * 3 + [1.0] * 2 + [np.inf] * 4
-                          + [1.0] * len(self._sonar_rays), dtype=np.float32),
+                          + [1.0] * sensor_bins, dtype=np.float32),
         )
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(4,), dtype=np.float32)
 
-        # Start west of the shaft, then follow one loop with varying depth.
+        # Default legacy waypoints (overwritten per episode in oil_rig mode)
         bearings = np.linspace(pi, 3 * pi, 9)
         radius = PIER_RADIUS + self._ideal_standoff
-        self._waypoints = PIER_CENTER + np.column_stack((
+        self._legacy_waypoints = PIER_CENTER + np.column_stack((
             radius * np.cos(bearings), radius * np.sin(bearings), 0.5 * np.sin(bearings),
         ))
-        self._waypoint_headings = bearings - pi
-        self._max_steps = 1000
+        self._legacy_headings = bearings - pi
+        self._waypoints = self._legacy_waypoints.copy()
+        self._waypoint_headings = self._legacy_headings.copy()
+        self._scenario_type = 'pier'
+        self._max_steps = int(config.get('max_steps', 1200 if self.world_mode == 'oil_rig' else 1000))
+
+        # Dynamic marine life arrays
+        self._fish_pos = np.empty((0, 3), dtype=np.float64)
+        self._fish_vel = np.empty((0, 3), dtype=np.float64)
+        self._fish_rad = np.empty((0,), dtype=np.float64)
+        self._fish_bounds_center = np.zeros(3, dtype=np.float64)
+
+    def _sample_oil_rig_episode(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
+        """Generate either a battered-leg inspection or a tight pipe-gap traversal episode."""
+        if self.np_random.random() < self.pipe_gap_prob:
+            # Tight conductor pipe bay traversal: x in {3.5, 6.0, 8.5}, y in [13.0..25.0]
+            # Corridor midlines: x in {4.75, 7.25}, y in {14.2, 16.6, 19.0, 21.4, 23.8}
+            z0 = float(self.np_random.uniform(-16.0, -4.0))
+            corridor_x = float(self.np_random.choice([4.75, 7.25]))
+            y_entry = 11.2
+            y_mid1 = float(self.np_random.choice([14.2, 16.6]))
+            y_mid2 = float(self.np_random.choice([19.0, 21.4]))
+            other_x = 7.25 if corridor_x < 6.0 else 4.75
+            waypoints = np.array([
+                [corridor_x, y_entry + 1.8, z0],
+                [corridor_x, y_mid1, z0 - 0.3],
+                [corridor_x, y_mid2, z0 + 0.3],
+                [other_x, y_mid2, z0 + 0.2],
+                [other_x, y_mid2 + 2.4, z0 - 0.2],
+                [other_x, 26.8, z0],
+            ], dtype=np.float64)
+            start_pos = np.array([corridor_x, y_entry, z0], dtype=np.float64)
+            headings = np.zeros(len(waypoints), dtype=np.float64)
+            for i in range(len(waypoints)):
+                prev = start_pos if i == 0 else waypoints[i - 1]
+                d = waypoints[i] - prev
+                headings[i] = atan2(d[1], d[0])
+            return start_pos, waypoints, headings, 'pipe_gap'
+
+        # Battered inner leg inspection (matching Crack_01..15 locations on x=+-15..17.5, y=+-9)
+        sx = float(self.np_random.choice([-1.0, 1.0]))
+        sy = float(self.np_random.choice([-1.0, 1.0]))
+        z_start = float(self.np_random.uniform(-22.0, -5.0))
+        z_dir = 1.0 if z_start < -15.0 else -1.0
+        leg_r = 0.60
+        standoff = leg_r + self._ideal_standoff  # 2.10 m from leg centerline
+
+        n_wp = 7
+        z_vals = np.clip(np.linspace(z_start, z_start + z_dir * 6.0, n_wp), -34.0, -3.5)
+        base_bearing = pi if sx < 0 else 0.0
+        bearings = base_bearing + np.linspace(-0.75, 0.75, n_wp)
+
+        waypoints = np.zeros((n_wp, 3), dtype=np.float64)
+        headings = np.zeros(n_wp, dtype=np.float64)
+        for i, (z_i, b_i) in enumerate(zip(z_vals, bearings)):
+            frac = min(1.0, max(0.0, -z_i / 40.0))
+            lx = sx * (14.2 + 3.6 * frac)
+            ly = sy * 9.0
+            waypoints[i] = [lx + standoff * cos(b_i), ly + standoff * sin(b_i), z_i]
+            headings[i] = atan2(ly - waypoints[i, 1], lx - waypoints[i, 0])
+
+        start_pos = waypoints[0].copy()
+        start_pos[0] += 0.6 * cos(bearings[0])
+        start_pos[1] += 0.6 * sin(bearings[0])
+        return start_pos, waypoints, headings, 'battered_leg'
+
+    def _spawn_fish_single(self, robot_pos: np.ndarray, crossing: bool) -> tuple[np.ndarray, np.ndarray, float]:
+        idx = int(self.np_random.choice(len(MARINE_SPECIES), p=MARINE_SPECIES_WEIGHTS))
+        _, r_min, r_max, v_min, v_max, _ = MARINE_SPECIES[idx]
+        radius = float(self.np_random.uniform(r_min, r_max))
+        speed = float(self.np_random.uniform(v_min, v_max))
+
+        angle = float(self.np_random.uniform(-pi, pi))
+        spawn_r = float(self.np_random.uniform(5.5, 11.0))
+        z_off = float(self.np_random.uniform(-2.5, 2.5))
+        pos = np.array([
+            robot_pos[0] + spawn_r * cos(angle),
+            robot_pos[1] + spawn_r * sin(angle),
+            float(np.clip(robot_pos[2] + z_off, self._seabed_z + radius + 1.0, -radius - 0.8)),
+        ], dtype=np.float64)
+
+        if crossing:
+            # Aim near a point slightly ahead of the robot so the agent must actively evade
+            aim = robot_pos + self.np_random.uniform(-1.5, 1.5, size=3)
+            aim[2] = float(np.clip(aim[2], self._seabed_z + radius + 1.0, -radius - 0.8))
+            direction = aim - pos
+        else:
+            swim_yaw = float(self.np_random.uniform(-pi, pi))
+            direction = np.array([cos(swim_yaw), sin(swim_yaw), float(self.np_random.uniform(-0.15, 0.15))])
+        norm = float(np.linalg.norm(direction))
+        vel = (direction / max(norm, 1e-6)) * speed
+        return pos, vel, radius
+
+    def _init_marine_life(self, robot_pos: np.ndarray) -> None:
+        if not self.enable_fish:
+            self._fish_pos = np.empty((0, 3), dtype=np.float64)
+            self._fish_vel = np.empty((0, 3), dtype=np.float64)
+            self._fish_rad = np.empty((0,), dtype=np.float64)
+            return
+
+        preset = FISH_DENSITY_PRESETS[self.fish_density]
+        count = preset['count']
+        c_prob = preset['crossing_prob']
+        positions, velocities, radii = [], [], []
+        for _ in range(count):
+            crossing = bool(self.np_random.random() < c_prob)
+            p, v, r = self._spawn_fish_single(robot_pos, crossing)
+            positions.append(p)
+            velocities.append(v)
+            radii.append(r)
+        self._fish_pos = np.asarray(positions, dtype=np.float64)
+        self._fish_vel = np.asarray(velocities, dtype=np.float64)
+        self._fish_rad = np.asarray(radii, dtype=np.float64)
+
+    def _step_marine_life(self) -> None:
+        if self._fish_pos.shape[0] == 0:
+            return
+        self._fish_pos += self._fish_vel * self.dt
+        # Respawn fish that swim far away (> 14 m from robot) to maintain continuous encounters
+        dists = np.linalg.norm(self._fish_pos - self._position[None, :], axis=1)
+        preset = FISH_DENSITY_PRESETS[self.fish_density]
+        for i in np.flatnonzero(dists > 14.0):
+            crossing = bool(self.np_random.random() < preset['crossing_prob'])
+            p, v, r = self._spawn_fish_single(self._position, crossing)
+            self._fish_pos[i] = p
+            self._fish_vel[i] = v
+            self._fish_rad[i] = r
+
+    def _distance_to_structure(self, pos: np.ndarray) -> float:
+        if self.world_mode == 'submerged_pier':
+            radial_distance = hypot(*(pos[:2] - PIER_CENTER[:2]))
+            height_from_center = abs(pos[2] - PIER_CENTER[2])
+            return hypot(
+                max(0.0, radial_distance - PIER_RADIUS),
+                max(0.0, height_from_center - PIER_HALF_HEIGHT),
+            )
+        # Vectorized point-to-capsule distance across all oil rig segments
+        ap = pos[None, :] - self._seg_a
+        t = np.clip(np.sum(ap * self._seg_ab, axis=1) / np.maximum(self._seg_len_sq, 1e-12), 0.0, 1.0)
+        closest = self._seg_a + t[:, None] * self._seg_ab
+        dists = np.linalg.norm(pos[None, :] - closest, axis=1) - self._seg_r
+        return float(np.min(dists))
+
+    def _nearby_segments_mask(self, origin: np.ndarray, max_range: float) -> np.ndarray:
+        dists_to_mid = np.linalg.norm(self._seg_mid - origin[None, :], axis=1)
+        return dists_to_mid <= (self._seg_half_len + max_range)
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None,
@@ -143,15 +524,30 @@ class SubmergedInspectEnv(gym.Env):
         self._station_steps = 0
         self._phase = 'TRANSIT'
         self._waypoint_index = 0
-        self._position = self._waypoints[0].copy()
-        self._position[0] -= 0.5
-        self._rotation = np.eye(3)
+
+        if self.world_mode == 'oil_rig':
+            start_pos, waypoints, headings, scenario_type = self._sample_oil_rig_episode()
+            self._position = start_pos
+            self._waypoints = waypoints
+            self._waypoint_headings = headings
+            self._scenario_type = scenario_type
+            init_yaw = float(headings[0])
+            cy, sy = cos(init_yaw), sin(init_yaw)
+            self._rotation = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        else:
+            self._waypoints = self._legacy_waypoints.copy()
+            self._waypoint_headings = self._legacy_headings.copy()
+            self._scenario_type = 'pier'
+            self._position = self._waypoints[0].copy()
+            self._position[0] -= 0.5
+            self._rotation = np.eye(3)
+
         self._velocity = np.zeros(6)
         self._drag = self._nominal_drag.copy()
         self._active_offshore_mode = str(options.get('offshore_mode', self._default_offshore_mode))
         self._active_preset: dict[str, Any] | None = None
-        self._gm_state = [0.0, 0.0, 0.0]  # [dv_speed, dtheta, dw_vert]
-        self._wave_params = (0.0, 6.5, 0.0)  # (amp_m, period_s, dir_rad)
+        self._gm_state = [0.0, 0.0, 0.0]
+        self._wave_params = (0.0, 6.5, 0.0)
         self._turb_amp = 0.0
         self._base_speed = 0.0
         self._base_angle = 0.0
@@ -179,15 +575,18 @@ class SubmergedInspectEnv(gym.Env):
         elif self._active_offshore_mode == 'java_sea' and self._java_sea_profile is not None:
             dr = self._java_sea_profile['domain_randomization']
             if self.enable_dr:
-                self._base_speed = float(self.np_random.uniform(*dr['speed_range_mps']))
+                s_lo, s_hi = dr['speed_range_mps']
+                w_lo, w_hi = dr['wave_amplitude_range_m']
+                t_lo, t_hi = dr['turbulence_amp_range']
+                self._base_speed = float(self.np_random.uniform(s_lo, s_hi * self.stress_scale))
                 self._base_angle = float(self.np_random.uniform(-pi, pi))
                 self._drag *= self.np_random.uniform(0.8, 1.2, size=self._drag.shape)
                 rho = float(self.np_random.uniform(*dr['density_range_kg_m3']))
-                wave_amp = float(self.np_random.uniform(*dr['wave_amplitude_range_m']))
+                wave_amp = float(self.np_random.uniform(w_lo, w_hi * self.stress_scale))
                 wave_period = float(self.np_random.uniform(*dr['wave_period_range_s']))
                 wave_dir = self._base_angle + float(self.np_random.uniform(-0.35, 0.35))
                 self._wave_params = (wave_amp, wave_period, wave_dir)
-                self._turb_amp = float(self.np_random.uniform(*dr['turbulence_amp_range']))
+                self._turb_amp = float(self.np_random.uniform(t_lo, t_hi * self.stress_scale))
             else:
                 self._base_speed = 0.0
                 self._base_angle = 0.0
@@ -216,6 +615,7 @@ class SubmergedInspectEnv(gym.Env):
 
         self._current_world = np.zeros(3)
         self._update_offshore_current()
+        self._init_marine_life(self._position)
         error = self._waypoints[0] - self._position
         return self._observation(error), self._info(float(np.linalg.norm(error)))
 
@@ -225,29 +625,47 @@ class SubmergedInspectEnv(gym.Env):
         target = self._waypoints[self._waypoint_index]
         previous_distance = float(np.linalg.norm(target - self._position))
         self._integrate(action)
+        self._step_marine_life()
+
         distance = float(np.linalg.norm(target - self._position))
-        radial_distance = hypot(*(self._position[:2] - PIER_CENTER[:2]))
-        height_from_center = abs(self._position[2] - PIER_CENTER[2])
-        distance_to_shaft = hypot(
-            max(0.0, radial_distance - PIER_RADIUS),
-            max(0.0, height_from_center - PIER_HALF_HEIGHT),
-        )
-        collision = bool(
-            distance_to_shaft <= HULL_RADIUS
-            or self._position[2] <= SEABED_Z + HULL_RADIUS
+        distance_to_structure = self._distance_to_structure(self._position)
+
+        if self._fish_pos.shape[0] > 0:
+            fish_clearance = float(
+                np.min(np.linalg.norm(self._fish_pos - self._position[None, :], axis=1) - self._fish_rad)
+            )
+        else:
+            fish_clearance = float('inf')
+
+        structure_collision = bool(
+            distance_to_structure <= HULL_RADIUS
+            or self._position[2] <= self._seabed_z + HULL_RADIUS
             or self._position[2] >= -HULL_RADIUS
         )
+        fish_collision = bool(fish_clearance <= HULL_RADIUS)
+        collision = structure_collision or fish_collision
+
         station_step = self._phase == 'STATION_KEEP' and distance < self._position_tolerance
         self._station_steps = self._station_steps + 1 if station_step else 0
         success = self._station_steps >= self._station_steps_required and not collision
         heading_error = self._heading_error()
+
+        # Adapt stand-off & proximity thresholds inside narrow conductor pipe corridors (~1.7-1.8 m gap)
+        if self._scenario_type == 'pipe_gap':
+            target_standoff = min(self._ideal_standoff, 0.85)
+            min_clearance_thresh = 0.65
+        else:
+            target_standoff = self._ideal_standoff
+            min_clearance_thresh = self._minimum_standoff
+
+        min_obstacle_clearance = min(distance_to_structure, fish_clearance)
         weights = self.reward_weights
         reward = (
             weights['w1_progress'] * (previous_distance - distance)
             - weights['w2_heading'] * abs(heading_error)
-            - weights['w3_standoff'] * abs(distance_to_shaft - self._ideal_standoff)
+            - weights['w3_standoff'] * abs(distance_to_structure - target_standoff)
             - weights['w4_action'] * float(action @ action)
-            - weights['w5_proximity'] * max(0.0, self._minimum_standoff - distance_to_shaft)
+            - weights['w5_proximity'] * max(0.0, min_clearance_thresh - min_obstacle_clearance)
             + weights['r_station'] * station_step
             - weights['r_collision'] * collision
         )
@@ -260,7 +678,13 @@ class SubmergedInspectEnv(gym.Env):
                 self._phase = 'INSPECT_SCAN'
                 self._waypoint_index += 1
         error = self._waypoints[self._waypoint_index] - self._position
-        info = self._info(float(np.linalg.norm(error)), collision, success)
+        info = self._info(
+            float(np.linalg.norm(error)),
+            collision=collision,
+            success=success,
+            structure_collision=structure_collision,
+            fish_collision=fish_collision,
+        )
         truncated = not terminated and self._step_count >= self._max_steps
         return self._observation(error), float(reward), terminated, truncated, info
 
@@ -284,7 +708,6 @@ class SubmergedInspectEnv(gym.Env):
             base_speed = self._base_speed
             base_angle = self._base_angle
             strat = self._java_sea_profile['domain_randomization']['stratified_depth_scale']
-            # strat is sorted descending from 0.0 down to -9.573
             z_asc = [pt[0] for pt in reversed(strat)]
             s_asc = [pt[1] for pt in reversed(strat)]
             depth_scale = float(np.interp(z, z_asc, s_asc))
@@ -308,11 +731,9 @@ class SubmergedInspectEnv(gym.Env):
         if amp > 0.0 and period > 0.0:
             t_sim = self._step_count * self.dt
             x_w, y_w, z_c = float(self._position[0]), float(self._position[1]), min(z, 0.0)
-            # 3-component irregular Trochoid/Gerstner wave decomposition (asv_wave_sim convention)
             omega_mean = 2.0 * pi / period
             k_mean = (omega_mean * omega_mean) / self._gravity
             mean_dx, mean_dy = cos(theta), sin(theta)
-            # Normalized scale factors for scale=1.5, n in (-1, 0, +1) -> norm = sqrt((1/1.5)^2 + 1 + 1.5^2)
             norm = 1.922093765778466
             for idx, (n_idx, sf) in enumerate(((-1, 1.0 / 1.5), (0, 1.0), (1, 1.5))):
                 a_i = amp * (sf / norm)
@@ -343,7 +764,6 @@ class SubmergedInspectEnv(gym.Env):
 
         wrench = np.zeros(6)
         wrench[[0, 1, 2, 5]] = action * self._wrench_limits
-        # Roll/pitch inner loop uses the gains and torque cap of the allocator.
         roll = atan2(rotation[2, 1], rotation[2, 2])
         pitch = atan2(-rotation[2, 0], hypot(rotation[0, 0], rotation[1, 0]))
         attitude_torque = -4.0 * np.array([roll, pitch]) - angular_velocity[:2]
@@ -359,7 +779,6 @@ class SubmergedInspectEnv(gym.Env):
             + np.cross(self._velocity[:3], rb_momentum[:3])
             + np.cross(relative_velocity[:3], added_momentum[:3])
         )
-        # A fixed world current changes coordinates as base_link rotates.
         current_rate = -np.cross(angular_velocity, current_body)
         wrench[:3] += self._added_mass[:3] * current_rate - coriolis_force
         wrench[3:] -= coriolis_torque
@@ -374,7 +793,6 @@ class SubmergedInspectEnv(gym.Env):
 
         self._velocity += self.dt * (self._inverse_mass @ wrench)
         self._position += self.dt * (rotation @ self._velocity[:3])
-        # Rodrigues' formula integrates body angular velocity without an Euler singularity.
         delta = self.dt * self._velocity[3:]
         angle = float(np.linalg.norm(delta))
         if angle > 1e-12:
@@ -382,31 +800,71 @@ class SubmergedInspectEnv(gym.Env):
             increment = sin(angle) * axis_skew + (2 * sin(angle / 2) ** 2) * (axis_skew @ axis_skew)
             self._rotation = rotation + rotation @ increment
 
-    def _sonar_distances(self, rotation: np.ndarray) -> np.ndarray:
-        """Return distances to the closed cylinder, using max range for misses."""
-        origin = self._position + rotation @ SONAR_OFFSET - PIER_CENTER
-        directions = self._sonar_rays @ rotation.T
-        horizontal = directions[:, :2]
-        a = np.sum(horizontal ** 2, axis=1)
-        b = horizontal @ origin[:2]
-        c = origin[:2] @ origin[:2] - PIER_RADIUS ** 2
-        discriminant = b ** 2 - a * c
-        roots = np.sqrt(np.maximum(discriminant, 0.0))
-        distances = np.full(len(directions), self._sonar_max_range)
-        vertical = directions[:, 2]
-        for numerator in (-b - roots, -b + roots):
-            t = numerator / np.maximum(a, 1e-12)
-            valid = (a > 1e-12) & (discriminant >= 0.0) & (t >= 0.0)
-            valid &= np.abs(origin[2] + t * vertical) <= PIER_HALF_HEIGHT
-            distances = np.minimum(distances, np.where(valid, t, self._sonar_max_range))
+    def _raycast_world(
+        self, origin: np.ndarray, directions: np.ndarray, max_range: float,
+    ) -> np.ndarray:
+        """Raycast rays against active static structure + seabed + moving marine life."""
+        if self.world_mode == 'submerged_pier':
+            rel_origin = origin - PIER_CENTER
+            horizontal = directions[:, :2]
+            a = np.sum(horizontal ** 2, axis=1)
+            b = horizontal @ rel_origin[:2]
+            c = rel_origin[:2] @ rel_origin[:2] - PIER_RADIUS ** 2
+            discriminant = b ** 2 - a * c
+            roots = np.sqrt(np.maximum(discriminant, 0.0))
+            distances = np.full(len(directions), max_range, dtype=np.float64)
+            vertical = directions[:, 2]
+            for numerator in (-b - roots, -b + roots):
+                t = numerator / np.maximum(a, 1e-12)
+                valid = (a > 1e-12) & (discriminant >= 0.0) & (t >= 0.0)
+                valid &= np.abs(rel_origin[2] + t * vertical) <= PIER_HALF_HEIGHT
+                distances = np.minimum(distances, np.where(valid, t, max_range))
 
-        for cap_z in (-PIER_HALF_HEIGHT, PIER_HALF_HEIGHT):
-            t = (cap_z - origin[2]) / np.where(np.abs(vertical) > 1e-12, vertical, np.inf)
-            cap_hits = origin[:2] + t[:, None] * horizontal
-            valid = (np.abs(vertical) > 1e-12) & (t >= 0.0)
-            valid &= np.sum(cap_hits ** 2, axis=1) <= PIER_RADIUS ** 2
-            distances = np.minimum(distances, np.where(valid, t, self._sonar_max_range))
+            for cap_z in (-PIER_HALF_HEIGHT, PIER_HALF_HEIGHT):
+                t = (cap_z - rel_origin[2]) / np.where(np.abs(vertical) > 1e-12, vertical, np.inf)
+                cap_hits = rel_origin[:2] + t[:, None] * horizontal
+                valid = (np.abs(vertical) > 1e-12) & (t >= 0.0)
+                valid &= np.sum(cap_hits ** 2, axis=1) <= PIER_RADIUS ** 2
+                distances = np.minimum(distances, np.where(valid, t, max_range))
+        else:
+            mask = self._nearby_segments_mask(origin, max_range)
+            distances = _ray_capsules_distances(
+                origin,
+                directions,
+                self._seg_a[mask],
+                self._seg_ab[mask],
+                self._seg_len_sq[mask],
+                self._seg_r[mask],
+                max_range,
+            )
+
+        # Seabed plane intersection
+        vertical = directions[:, 2]
+        down = vertical < -1e-6
+        t_seabed = (self._seabed_z - origin[2]) / np.where(down, vertical, -1.0)
+        seabed_valid = down & (t_seabed >= 0.0) & (t_seabed < max_range)
+        distances = np.minimum(distances, np.where(seabed_valid, t_seabed, max_range))
+
+        # Dynamic marine life sphere intersections
+        if self._fish_pos.shape[0] > 0:
+            fish_dists = _ray_spheres_distances(
+                origin, directions, self._fish_pos, self._fish_rad, max_range
+            )
+            distances = np.minimum(distances, fish_dists)
+
         return distances
+
+    def _sonar_distances(self, rotation: np.ndarray) -> np.ndarray:
+        origin = self._position + rotation @ SONAR_OFFSET
+        directions = self._sonar_rays @ rotation.T
+        return self._raycast_world(origin, directions, self._sonar_max_range)
+
+    def _lidar_distances(self, rotation: np.ndarray) -> np.ndarray:
+        origin = self._position + rotation @ LIDAR_OFFSET
+        directions = self._lidar_rays @ rotation.T
+        raw = self._raycast_world(origin, directions, LIDAR_MAX_RANGE)
+        # Reshape (3 elevations, 16 azimuth bins) and take min across elevation
+        return np.min(raw.reshape(LIDAR_ELEVATION_RAYS, LIDAR_AZIMUTH_BINS), axis=0)
 
     def _heading_error(self) -> float:
         yaw = atan2(self._rotation[1, 0], self._rotation[0, 0])
@@ -420,22 +878,38 @@ class SubmergedInspectEnv(gym.Env):
         observation[5:8] = self._velocity[:3]
         observation[8] = self._velocity[5]
         sonar = self._sonar_distances(self._rotation)
+        lidar = self._lidar_distances(self._rotation) if self.enable_lidar else None
+
         if self.enable_dr:
             observation[:3] += self.np_random.normal(0.0, 0.01, size=3)
             heading_error += self.np_random.normal(0.0, 0.005)
             observation[5:9] += self.np_random.normal(0.0, 0.01, size=4)
             hits = sonar < self._sonar_max_range
             sonar[hits] += self.np_random.normal(0.0, 0.02, size=np.count_nonzero(hits))
+            if lidar is not None:
+                l_hits = lidar < LIDAR_MAX_RANGE
+                lidar[l_hits] += self.np_random.normal(0.0, 0.02, size=np.count_nonzero(l_hits))
+
         observation[3:5] = sin(heading_error), cos(heading_error)
         sonar = np.clip(sonar, SONAR_MIN_RANGE, self._sonar_max_range)
-        observation[9:] = sonar / self._sonar_max_range
+        observation[9:24] = sonar / self._sonar_max_range
+        if lidar is not None:
+            lidar = np.clip(lidar, LIDAR_MIN_RANGE, LIDAR_MAX_RANGE)
+            observation[24:40] = lidar / LIDAR_MAX_RANGE
         return np.clip(observation, self.observation_space.low, self.observation_space.high)
 
     def _info(
-        self, distance: float, collision: bool = False, success: bool = False,
+        self,
+        distance: float,
+        collision: bool = False,
+        success: bool = False,
+        structure_collision: bool = False,
+        fish_collision: bool = False,
     ) -> dict[str, Any]:
         return {
             'phase': self._phase,
+            'scenario_type': self._scenario_type,
+            'world_mode': self.world_mode,
             'waypoint_index': self._waypoint_index,
             'target_distance': distance,
             'station_keep_time': self._station_steps * self.dt,
@@ -443,5 +917,7 @@ class SubmergedInspectEnv(gym.Env):
             'fluid_density': float(self._fluid_density),
             'offshore_mode': self._active_offshore_mode,
             'collision': collision,
+            'structure_collision': structure_collision,
+            'fish_collision': fish_collision,
             'is_success': success,
         }
