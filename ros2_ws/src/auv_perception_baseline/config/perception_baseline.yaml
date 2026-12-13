@@ -24,15 +24,15 @@ defect_detector_node:
     lidar_min_range: 0.15
     lidar_max_range: 12.0
     lidar_inspect_range: 4.0
-    enable_lidar_defect_detection: true
+    enable_lidar_defect_detection: false
     lidar_crack_roughness_threshold: 0.025
     lidar_corrosion_roughness_threshold: 0.012
     lidar_publish_period_sec: 0.5
     default_standoff_distance: 1.5
 
-    # Detector backend: "cnn" (lightweight ONNX via OpenCV DNN) or "opencv" (classical fallback)
-    detector_backend: "cnn"
-    cnn_model_path: ""  # empty = auto-resolve share/auv_perception_baseline/models/defect_cnn.onnx
+    # Detector backend: "cielab" (calibrated LAB black+brown), "cnn", or "opencv"
+    detector_backend: "cielab"
+    cnn_model_path: "multimodal_corrosion.onnx"  # resolved from share/auv_perception_baseline/models/
     cnn_input_size: 128
 
     # Inspection ROI & turbid-water classification thresholds (calibrated on auv_gazebo frames)
