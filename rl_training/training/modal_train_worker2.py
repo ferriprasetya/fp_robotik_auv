@@ -1,7 +1,7 @@
 """Modal.com cloud GPU runner for RL Worker 2 (Anggota 5 — Main SAC Seed 101, --dr).
 
-Uses NVIDIA T4 (most value-for-money GPU on Modal, ~$0.59/hr) paired with 8 vCPUs
-for fast SubprocVecEnv stepping. Target runtime for 1,200,000 steps is ~25-35 minutes.
+Uses NVIDIA L4 (Ada Lovelace, one tier above T4, ~$0.80/hr) paired with 8 vCPUs
+for faster SAC training and SubprocVecEnv stepping.
 
 Usage (from repo root):
     # Detached background run (recommended — keeps running even if terminal closes):
@@ -70,10 +70,10 @@ def _run_cmd(cmd: list[str], cwd: str) -> None:
 
 @app.function(
     image=image,
-    gpu="T4",
+    gpu="L4",
     cpu=8.0,
     memory=16384,
-    timeout=5400,  # 90 min safety cap (target ~25-35 min)
+    timeout=5400,  # 90 min safety cap
     volumes={"/vol": volume},
 )
 def train_worker2_sac_s101(
