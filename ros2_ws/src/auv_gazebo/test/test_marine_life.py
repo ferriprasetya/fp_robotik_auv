@@ -74,10 +74,24 @@ def test_oil_rig_keeps_one_shark_and_dolphin_in_outer_inspection_lane() -> None:
         matching = [entity for entity in engine.active_entities if entity.species == species]
         assert len(matching) == 1
         route = matching[0].waypoints
-        assert np.all((-24.0 <= route[:, 0]) & (route[:, 0] <= -21.0))
+        assert np.all((-28.0 <= route[:, 0]) & (route[:, 0] <= -25.0))
         assert np.linalg.norm(route[0] - robot) >= cfg.min_spawn_distance_from_robot
-        assert np.min(np.linalg.norm(route - robot, axis=1)) < 8.0
+        assert np.min(np.linalg.norm(route - robot, axis=1)) < 12.0
     assert len(engine.active_entities) == cfg.initial_active_count
+
+
+def test_oil_rig_fish_routes_clear_the_default_inspection_area() -> None:
+    cfg = load_marine_life_config(
+        CONFIG_PATH, preset="standard",
+        overrides={"site_mode": "oil_rig", "exterior_route_probability": 0.0},
+    )
+    engine = MarineLifeEngine(cfg)
+    robot = np.array([-17.0, -9.0, -6.0])
+    inspection_center = np.array([-16.0, -9.0])
+    for _ in range(50):
+        route = engine._generate_oil_rig_trajectory(cfg.species["small_fish"], 1.0, robot, 0.7)
+        assert route is not None
+        assert np.min(np.linalg.norm(route[:, :2] - inspection_center, axis=1)) >= 7.7
 
 
 def test_lifecycle_bounds_collision_safety_and_pooling() -> None:

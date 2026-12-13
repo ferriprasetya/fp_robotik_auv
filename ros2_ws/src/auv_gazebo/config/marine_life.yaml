@@ -138,6 +138,7 @@ presets:
       spawn_interval_min: 6.0
       spawn_interval_max: 14.0
       exterior_route_probability: 0.85
+      inspection_route_clearance: 7.0  # Horizontal clearance from the default inspection area
       visible_species: [shark, dolphin]  # One of each near the outer inspection lane
 
   stress_test:
