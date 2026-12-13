@@ -228,7 +228,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "nodes_delay",
-            default_value="5.0",
+            default_value="14.0",  # must exceed simulation.launch.py spawn_delay (12 s)
             description="Seconds to wait after Gazebo startup before launching control & perception stacks.",
         ),
         DeclareLaunchArgument(

@@ -212,7 +212,8 @@ def generate_launch_description():
         DeclareLaunchArgument("spawn_y", default_value=""),
         DeclareLaunchArgument("spawn_z", default_value=""),
         DeclareLaunchArgument("spawn_yaw", default_value="0.0", description="Initial robot yaw in radians."),
-        DeclareLaunchArgument("spawn_delay", default_value="3.0"),
+        # Spawn after the Gazebo GUI finishes loading; earlier spawns can be missed by the GUI (robot invisible).
+        DeclareLaunchArgument("spawn_delay", default_value="12.0"),
         DeclareLaunchArgument("current_log", default_value="auto", description="CSV output path, or auto for a file named by scenario/trial/seed."),
         DeclareLaunchArgument("response_log", default_value="auto", description="DVL response CSV output path, or auto for a file named by scenario/trial/seed."),
         OpaqueFunction(function=launch_setup),
