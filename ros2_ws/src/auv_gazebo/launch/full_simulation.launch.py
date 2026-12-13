@@ -166,13 +166,13 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument(
             "offshore_physics",
-            default_value="false",
+            default_value="true",
             description="Enable DAVE stratified current, turbulence, and 3D orbital waves.",
         ),
         DeclareLaunchArgument(
             "java_sea_preset",
-            default_value="",
-            description="Optional Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon).",
+            default_value="java_sea_west_monsoon",
+            description="Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon, or empty).",
         ),
         DeclareLaunchArgument(
             "marine_life",

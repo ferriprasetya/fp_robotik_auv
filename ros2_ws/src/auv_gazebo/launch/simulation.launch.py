@@ -106,6 +106,7 @@ def launch_setup(context, *args, **kwargs):
                 "max_speed_mps": float(scenario_config.get("max_speed_mps", 0.6)),
                 "offshore_physics": offshore_physics,
                 "java_sea_preset": java_sea_preset,
+                "default_depth_z": float(spawn_arguments["spawn_z"]),
                 "log_file": log_file,
             }],
         ),
@@ -147,7 +148,7 @@ def launch_setup(context, *args, **kwargs):
             )
         )
 
-    if not headless and world == "submerged_pier.sdf":
+    if not headless and world in ("submerged_pier.sdf", "oil_rig.sdf"):
         actions.append(
             Node(
                 package="auv_gazebo",
@@ -161,6 +162,7 @@ def launch_setup(context, *args, **kwargs):
                     "seed": seed,
                     "orbit_robot": False,
                     "animate_coast_waves": True,
+                    "site_mode": "oil_rig" if world == "oil_rig.sdf" else "submerged_pier",
                 }],
             )
         )

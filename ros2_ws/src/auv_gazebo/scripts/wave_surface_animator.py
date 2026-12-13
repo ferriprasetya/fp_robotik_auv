@@ -43,6 +43,7 @@ class WaveSurfaceAnimatorNode(Node):
         self.declare_parameter('orbit_radius_m', 2.05)
         self.declare_parameter('orbit_speed_rad_s', 0.25)
         self.declare_parameter('animate_coast_waves', False)
+        self.declare_parameter('site_mode', 'submerged_pier')
 
         world_name = str(self.get_parameter('world_name').value)
         preset = str(self.get_parameter('java_sea_preset').value)
@@ -52,6 +53,7 @@ class WaveSurfaceAnimatorNode(Node):
         self.orbit_radius = float(self.get_parameter('orbit_radius_m').value)
         self.orbit_speed = float(self.get_parameter('orbit_speed_rad_s').value)
         self.animate_coast_waves = bool(self.get_parameter('animate_coast_waves').value)
+        self.site_mode = str(self.get_parameter('site_mode').value)
 
         self.model = DaveOffshoreCurrentModel(java_sea_preset=preset, seed=seed)
         self.pose_client = self.create_client(
@@ -59,16 +61,31 @@ class WaveSurfaceAnimatorNode(Node):
         )
         self._start_ns: int | None = None
         self._last_tick_s: float | None = None
-        self._flow_layers = [
-            [-2.0, 0.0, -1.4],
-            [1.5, 0.0, -3.2],
-            [4.2, 0.0, -4.8],
-            [0.0, 0.0, -6.4],
-        ]
-        self._flow_base_z = (-1.4, -3.2, -4.8, -6.4)
+        if self.site_mode == 'oil_rig':
+            self._wave_ref_xy = (-15.0, -9.0)
+            self._flow_bounds_x = (-24.0, 18.0)
+            self._flow_bounds_y = (-20.0, 20.0)
+            self._flow_layers = [
+                [-16.0, -9.0, -3.0],
+                [-14.0, -7.5, -6.0],
+                [-10.0, -10.5, -9.5],
+                [-18.0, -6.0, -13.0],
+            ]
+            self._flow_base_z = (-3.0, -6.0, -9.5, -13.0)
+        else:
+            self._wave_ref_xy = (3.0, 0.0)
+            self._flow_bounds_x = (-4.0, 7.0)
+            self._flow_bounds_y = (-4.0, 4.0)
+            self._flow_layers = [
+                [-2.0, 0.0, -1.4],
+                [1.5, 0.0, -3.2],
+                [4.2, 0.0, -4.8],
+                [0.0, 0.0, -6.4],
+            ]
+            self._flow_base_z = (-1.4, -3.2, -4.8, -6.4)
         self.create_timer(1.0 / rate_hz, self._on_tick)
         self.get_logger().info(
-            f'wave_surface_animator ready (preset={preset}, rate={rate_hz:.1f} Hz)'
+            f'wave_surface_animator ready (site_mode={self.site_mode}, preset={preset}, rate={rate_hz:.1f} Hz)'
         )
 
     def _on_tick(self) -> None:
@@ -83,9 +100,10 @@ class WaveSurfaceAnimatorNode(Node):
         self._last_tick_s = t_sim
 
         if self.animate_coast_waves:
-            eta = self.model.waves.elevation(3.0, 0.0, t_sim)
-            detadx, detady = self.model.waves.surface_gradient(3.0, 0.0, t_sim)
-            # Clear surface undulation + travelling wave ripple across the 48 m water mesh
+            ref_x, ref_y = self._wave_ref_xy
+            eta = self.model.waves.elevation(ref_x, ref_y, t_sim)
+            detadx, detady = self.model.waves.surface_gradient(ref_x, ref_y, t_sim)
+            # Clear surface undulation + travelling wave ripple across the water mesh
             pitch = -0.85 * math.atan(detadx)
             roll = 0.85 * math.atan(detady)
             qx, qy, qz, qw = _rpy_to_quat(roll, pitch, 0.0)
@@ -103,19 +121,21 @@ class WaveSurfaceAnimatorNode(Node):
             self.pose_client.call_async(req)
 
             # Animate underwater water-parcel layers with real 3D orbital + current flow
+            x_min, x_max = self._flow_bounds_x
+            y_min, y_max = self._flow_bounds_y
             for idx, (layer, z0) in enumerate(zip(self._flow_layers, self._flow_base_z)):
                 vx, vy, vz = self.model.vector(t_sim, depth_z_enu=layer[2], x=layer[0], y=layer[1])
                 layer[0] += vx * dt
                 layer[1] += vy * dt
                 layer[2] = min(z0 + 0.45, max(z0 - 0.45, layer[2] + vz * dt))
-                if layer[0] > 7.0:
-                    layer[0] = -4.0
-                elif layer[0] < -4.0:
-                    layer[0] = 7.0
-                if layer[1] > 4.0:
-                    layer[1] = -4.0
-                elif layer[1] < -4.0:
-                    layer[1] = 4.0
+                if layer[0] > x_max:
+                    layer[0] = x_min
+                elif layer[0] < x_min:
+                    layer[0] = x_max
+                if layer[1] > y_max:
+                    layer[1] = y_min
+                elif layer[1] < y_min:
+                    layer[1] = y_max
 
                 p_req = SetEntityPose.Request()
                 p_req.entity.name = f'water_flow_{idx}'
