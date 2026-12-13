@@ -118,6 +118,32 @@ def launch_setup(context, *args, **kwargs):
             parameters=[{"output_file": response_log}],
         ),
     ]
+    if not headless:
+        actions.extend([
+            Node(
+                package="ros_gz_bridge",
+                executable="parameter_bridge",
+                name="coast_waves_pose_bridge",
+                output="screen",
+                arguments=[
+                    "/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose",
+                ],
+            ),
+            Node(
+                package="auv_gazebo",
+                executable="wave_surface_animator.py",
+                name="wave_surface_animator",
+                output="screen",
+                parameters=[{
+                    "use_sim_time": use_sim_time,
+                    "java_sea_preset": java_sea_preset or "java_sea_west_monsoon",
+                    "update_rate_hz": 15.0,
+                    "seed": seed,
+                    "orbit_robot": False,
+                    "animate_coast_waves": True,
+                }],
+            ),
+        ])
     return actions
 
 

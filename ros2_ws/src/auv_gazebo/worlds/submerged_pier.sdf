@@ -56,6 +56,9 @@
       </link>
     </model>
 
+    <!-- Water surface at z=0 using Coast Waves mesh & PBR wave normal map. -->
+    <include><uri>model://coast_waves</uri><name>coast_waves</name><pose>0 0 0 0 0 0</pose></include>
+
     <!-- Navigation zone: 30 x 30 m. Pier shaft is 1.1 m diameter x 7 m high. -->
     <include><uri>model://submerged_pier</uri><name>submerged_pier</name><pose>3 0 -3.65 0 0 0</pose></include>
     <include><uri>model://concrete_cracks</uri><name>concrete_cracks</name><pose>3 0 -3.65 0 0 0</pose></include>
