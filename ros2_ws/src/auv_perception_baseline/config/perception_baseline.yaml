@@ -6,6 +6,7 @@ defect_detector_node:
   ros__parameters:
     camera_topic: "/cam/rgb"
     sonar_topic: "/sonar"
+    lidar_topic: "/lidar/points"
     odom_topic: "/odom/filtered"
     output_topic: "/inspect_surface"
     output_frame_id: "odom"
@@ -13,12 +14,20 @@ defect_detector_node:
     # Sensor mounting offsets in base_link & camera optics (bluerov2_heavy.sdf)
     camera_offset: [0.240000, 0.0, 0.115842]
     sonar_offset: [0.156437, 0.0, 0.195842]
+    lidar_offset: [0.0, 0.0, 0.22]
     camera_hfov_rad: 1.5708
 
-    # Sonar standoff extraction (meters / radians)
+    # Sonar & 360-deg LiDAR standoff + surface anomaly inspection (meters / radians)
     sonar_min_range: 0.1
     sonar_max_range: 6.0
     sonar_front_fov_rad: 0.5236  # ~30 deg half-angle cone (+X)
+    lidar_min_range: 0.15
+    lidar_max_range: 12.0
+    lidar_inspect_range: 4.0
+    enable_lidar_defect_detection: true
+    lidar_crack_roughness_threshold: 0.025
+    lidar_corrosion_roughness_threshold: 0.012
+    lidar_publish_period_sec: 0.5
     default_standoff_distance: 1.5
 
     # Detector backend: "cnn" (lightweight ONNX via OpenCV DNN) or "opencv" (classical fallback)
@@ -42,6 +51,7 @@ baseline_pid_node:
   ros__parameters:
     odom_topic: "/odom/filtered"
     sonar_topic: "/sonar"
+    lidar_topic: "/lidar/points"
     target_pose_topic: "/target_pose"
     cmd_wrench_topic: "/cmd_wrench"
     base_frame_id: "base_link"
@@ -68,7 +78,7 @@ baseline_pid_node:
       ty_max: 15.0
       tz_max: 25.0
 
-    # Artificial Potential Field (APF) obstacle avoidance from /sonar
+    # Artificial Potential Field (APF) obstacle avoidance from /sonar + 360-deg /lidar/points
     apf:
       enabled: true
       safe_distance: 1.2
@@ -77,3 +87,6 @@ baseline_pid_node:
       sonar_min_range: 0.1
       sonar_max_range: 6.0
       sonar_offset: [0.156437, 0.0, 0.195842]
+      lidar_min_range: 0.15
+      lidar_max_range: 12.0
+      lidar_offset: [0.0, 0.0, 0.22]

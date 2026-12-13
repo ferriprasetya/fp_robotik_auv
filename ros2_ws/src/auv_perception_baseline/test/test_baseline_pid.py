@@ -170,3 +170,23 @@ def test_closed_loop_station_keeping_under_contract_hydrodynamics(current_y_mps:
     rmse = float(np.sqrt(np.mean(np.square(station_errs))))
     assert rmse < 0.10
     assert max_thrust < t_limit
+
+
+def test_360_lidar_apf_avoids_rear_and_side_obstacles() -> None:
+    ctrl = PidApfController(PidApfConfig())
+    q_id = (0.0, 0.0, 0.0, 1.0)
+
+    # Fish / obstacle approaching from behind (-X) in lidar_link frame
+    rear_fish = np.array([[-0.6, 0.0, -0.22], [-0.65, 0.05, -0.22]], dtype=np.float64)
+    wrench_rear = ctrl.compute_wrench(
+        (0.0, 0.0, 0.0), q_id, (0.0, 0.0, 0.0), q_id, 0.02, lidar_points=rear_fish
+    )
+    assert wrench_rear[0] > 0.0  # Pushes robot forward (+X) away from rear obstacle
+
+    # Fish / obstacle on the port side (+Y)
+    ctrl.reset()
+    left_fish = np.array([[0.0, 0.6, -0.22], [0.05, 0.65, -0.22]], dtype=np.float64)
+    wrench_left = ctrl.compute_wrench(
+        (0.0, 0.0, 0.0), q_id, (0.0, 0.0, 0.0), q_id, 0.02, lidar_points=left_fish
+    )
+    assert wrench_left[1] < 0.0  # Pushes robot starboard (-Y) away from port obstacle
