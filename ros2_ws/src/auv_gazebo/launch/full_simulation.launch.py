@@ -4,7 +4,7 @@
 Launches in one ROS 2 invocation:
   1. auv_gazebo/simulation.launch.py (Gazebo Sim + Oil Rig world + BlueROV2 Heavy + dynamic marine life + waves)
   2. auv_control_lowlevel/lowlevel.launch.py (EKF sensor fusion + Thruster Allocator)
-  3. auv_perception_baseline/perception_baseline.launch.py (Defect detector + 6-DOF PID+APF)
+  3. Defect detector and either PID+APF or the ONNX RL policy
   4. Optional /target_pose publisher so the AUV immediately navigates to a target standoff pose
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shlex
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -24,6 +25,8 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _resolve_contract_path(explicit_path: str) -> str:
@@ -58,6 +61,7 @@ def launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration("headless").perform(context)
     camera_preview = LaunchConfiguration("camera_preview").perform(context)
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context)
+    use_rl = LaunchConfiguration("controller").perform(context) == "rl"
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context)
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context)
     marine_life = LaunchConfiguration("marine_life").perform(context)
@@ -112,10 +116,28 @@ def launch_setup(context, *args, **kwargs):
         ),
         launch_arguments={
             "use_sim_time": use_sim_time,
+            "enable_pid": "false" if use_rl else "true",
         }.items(),
     )
 
     delayed_actions = [lowlevel_launch, perception_launch]
+    if use_rl:
+        python = LaunchConfiguration("rl_python").perform(context)
+        delayed_actions.extend([
+            Node(
+                package="auv_autonomy", executable="sensor_processor_node", output="screen",
+                parameters=[{"use_sim_time": use_sim_time.lower() == "true"}],
+            ),
+            Node(
+                package="auv_autonomy", executable="rl_policy_node", output="screen",
+                prefix=shlex.quote(python) if python else None,
+                parameters=[{
+                    "use_sim_time": use_sim_time.lower() == "true",
+                    "contract_path": contract_path,
+                    "model_path": ParameterValue(LaunchConfiguration("rl_model"), value_type=str),
+                }],
+            ),
+        ])
 
     if publish_target_pose:
         target_msg = (
@@ -164,6 +186,15 @@ def generate_launch_description() -> LaunchDescription:
             description="Show top-right front-camera POV box in Gazebo GUI.",
         ),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("controller", default_value="pid", choices=["pid", "rl"]),
+        DeclareLaunchArgument(
+            "rl_model", default_value="inspect_policy.onnx",
+            description="Packaged ONNX filename or filesystem path for the RL controller.",
+        ),
+        DeclareLaunchArgument(
+            "rl_python", default_value="",
+            description="Optional Python interpreter with ONNX Runtime for the RL policy node.",
+        ),
         DeclareLaunchArgument(
             "offshore_physics",
             default_value="true",

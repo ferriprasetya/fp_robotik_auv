@@ -1,20 +1,70 @@
-"""RL Policy Inference Node (PIC: Anggota 7).
+"""Run ONNX inference and publish a body-frame wrench."""
 
-Runs ONNX Runtime inference on models/inspect_policy.onnx to map
-24-dim /rl/observation -> 4-dim action -> /cmd_wrench.
-"""
+from pathlib import Path
 
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import WrenchStamped
+import numpy as np
+import onnxruntime as ort
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Float32MultiArray
+import yaml
 
 
 class RlPolicyNode(Node):
-    def __init__(self) -> None:
+    def __init__(self):
         super().__init__('rl_policy_node')
-        self.get_logger().info('rl_policy_node initialized (stub)')
+        model = Path(self.declare_parameter('model_path', 'inspect_policy.onnx').value).expanduser()
+        if model.parent == Path('.') and not model.is_file():
+            model = Path(get_package_share_directory('auv_autonomy')) / 'models' / model
+        contract = Path(self.declare_parameter('contract_path', '').value)
+        limits = yaml.safe_load(contract.read_text())['actuation']['wrench_limits']
+        self.limits = np.array([limits[key] for key in ('fx_max', 'fy_max', 'fz_max', 'tau_psi_max')])
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        self.session = ort.InferenceSession(
+            str(model), sess_options=options, providers=['CPUExecutionProvider']
+        )
+        inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
+        if (len(inputs) != 1 or inputs[0].type != 'tensor(float)'
+                or inputs[0].shape[1:] != [40] or len(outputs) != 1 or outputs[0].shape[1:] != [4]):
+            raise ValueError(f'{model}: expected float observations [batch, 40] and actions [batch, 4]')
+        self.input_name = inputs[0].name
+        self.last_observation = None
+        self.publisher = self.create_publisher(WrenchStamped, '/cmd_wrench', 10)
+        self.create_subscription(Float32MultiArray, '/rl/observation', self.on_observation, 10)
+        self.create_timer(0.1, self.stop_if_stale)
+        self.get_logger().info(f'Loaded ONNX policy: {model}')
+
+    def publish(self, wrench, now):
+        message = WrenchStamped()
+        message.header.frame_id = 'base_link'
+        message.header.stamp = now.to_msg()
+        message.wrench.force.x, message.wrench.force.y, message.wrench.force.z = map(float, wrench[:3])
+        message.wrench.torque.z = float(wrench[3])
+        self.publisher.publish(message)
+
+    def stop_if_stale(self):
+        now = self.get_clock().now()
+        if self.last_observation is None or not 0 <= (
+            now - self.last_observation
+        ).nanoseconds <= 500_000_000:
+            self.publish([0.0] * 4, now)
+
+    def on_observation(self, message):
+        observation = np.asarray(message.data, dtype=np.float32)
+        if observation.shape != (40,) or not np.isfinite(observation).all():
+            return
+        action = self.session.run(None, {self.input_name: observation[None, :]})[0][0]
+        if np.isfinite(action).all():
+            now = self.get_clock().now()
+            self.last_observation = now
+            self.publish(np.clip(action, -1, 1) * self.limits, now)
 
 
-def main(args=None) -> None:
+def main(args=None):
     rclpy.init(args=args)
     node = RlPolicyNode()
     try:
@@ -23,9 +73,4 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
-if __name__ == '__main__':
-    main()
-
+        rclpy.try_shutdown()

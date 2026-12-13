@@ -10,6 +10,9 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <exec_depend>auv_description</exec_depend>
+  <exec_depend>auv_autonomy</exec_depend>
+  <exec_depend>auv_control_lowlevel</exec_depend>
+  <exec_depend>auv_perception_baseline</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>launch</exec_depend>

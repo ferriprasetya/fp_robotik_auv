@@ -9,6 +9,12 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/models', [
+            'models/inspect_policy.onnx',
+            'models/inspect_policy_nodr.onnx',
+            'models/inspect_policy_s202.onnx',
+            'models/inspect_policy_s202_fallback.onnx',
+        ]),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

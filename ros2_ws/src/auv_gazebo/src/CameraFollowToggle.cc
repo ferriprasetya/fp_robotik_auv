@@ -43,7 +43,8 @@ gz::math::Pose3d ParsePose(const std::string &_text, const gz::math::Pose3d &_fa
 
 CameraFollowToggle::CameraFollowToggle()
 {
-  this->followTimer_.setInterval(50);  // 20 Hz smooth 3rd-person camera update
+  // Gazebo animates each move_to/pose request over half a second.
+  this->followTimer_.setInterval(550);
   QObject::connect(&this->followTimer_, &QTimer::timeout, this, [this]() {
     this->UpdateFollowCamera();
   });
@@ -55,6 +56,9 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
     this->title = "Camera View";
   }
   if (_pluginElem) {
+    if (auto elem = _pluginElem->FirstChildElement("follow_on_start")) {
+      elem->QueryBoolText(&this->following_);
+    }
     if (auto elem = _pluginElem->FirstChildElement("world_name")) {
       if (elem->GetText()) {
         this->worldName_ = elem->GetText();
@@ -89,6 +93,9 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
   } else {
     gzmsg << "CameraFollowToggle: Subscribed to " << poseTopic
           << " for target '" << this->targetName_ << "'." << std::endl;
+  }
+  if (this->following_) {
+    this->EnableThirdPersonFollow();
   }
 }
 
