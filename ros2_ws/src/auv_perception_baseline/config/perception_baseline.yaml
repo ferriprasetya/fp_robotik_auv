@@ -82,9 +82,9 @@ baseline_pid_node:
     # Artificial Potential Field (APF) obstacle avoidance from /sonar + 360-deg /lidar/points
     apf:
       enabled: true
-      safe_distance: 1.2
-      repulsive_gain: 18.0
-      max_repulsive_force: 40.0
+      safe_distance: 0.95
+      repulsive_gain: 10.0
+      max_repulsive_force: 25.0
       sonar_min_range: 0.1
       sonar_max_range: 6.0
       sonar_offset: [0.156437, 0.0, 0.195842]

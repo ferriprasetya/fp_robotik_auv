@@ -263,6 +263,9 @@ class PidApfController:
                     sonar_offset=None,
                 )
                 wrench[:3] += apf_force
+                if float(np.linalg.norm(apf_force)) > 1.0:
+                    # Prevent integral windup fighting APF obstacle repulsion
+                    self._integral[:3] *= 0.95
 
         self.last_apf_force = apf_force
         return np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
@@ -350,6 +353,7 @@ class BaselinePidNode(Node):
         self._latest_sonar_pts: Optional[np.ndarray] = None
         self._latest_lidar_pts: Optional[np.ndarray] = None
         self._last_odom_time_ns: Optional[int] = None
+        self._first_odom_time_ns: Optional[int] = None
         self._last_target_time_ns: Optional[int] = None
         self._last_tick_ns: Optional[int] = None
 
@@ -374,8 +378,11 @@ class BaselinePidNode(Node):
         )
 
     def _on_odom(self, msg: Odometry) -> None:
+        now_ns = self.get_clock().now().nanoseconds
         self._latest_odom = msg
-        self._last_odom_time_ns = self.get_clock().now().nanoseconds
+        self._last_odom_time_ns = now_ns
+        if self._first_odom_time_ns is None:
+            self._first_odom_time_ns = now_ns
 
     def _on_target(self, msg: PoseStamped) -> None:
         self._latest_target = msg
@@ -415,6 +422,7 @@ class BaselinePidNode(Node):
             self._latest_sonar_pts = None
             self._latest_lidar_pts = None
             self._last_odom_time_ns = None
+            self._first_odom_time_ns = None
             self._last_target_time_ns = None
             self.controller.reset()
         self._last_tick_ns = now_ns
@@ -455,6 +463,12 @@ class BaselinePidNode(Node):
                 cv_ang.x, cv_ang.y, cv_ang.z,
             ),
         )
+
+        # Smooth 1.5 s soft-start ramp after first EKF odom arrives
+        if self._first_odom_time_ns is not None:
+            ramp_s = max(0.0, (now_ns - self._first_odom_time_ns) * 1e-9)
+            if ramp_s < 1.5:
+                wrench = wrench * (ramp_s / 1.5)
 
         out = WrenchStamped()
         out.header.stamp = now_msg

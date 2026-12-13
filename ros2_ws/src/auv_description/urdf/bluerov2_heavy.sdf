@@ -149,7 +149,7 @@
         <topic>/bluerov2/lidar</topic>
         <update_rate>10</update_rate>
         <always_on>1</always_on>
-        <visualize>true</visualize>
+        <visualize>false</visualize>
         <gz_frame_id>lidar_link</gz_frame_id>
         <lidar>
           <scan>

@@ -69,7 +69,7 @@ def launch_setup(context, *args, **kwargs):
         LaunchConfiguration("publish_target_pose").perform(context).lower() in ("true", "1")
     )
 
-    default_target = ("-15.5", "-9.0", "-6.0") if world == "oil_rig.sdf" else ("1.5", "0.5", "-3.65")
+    default_target = ("1.5", "0.0", "-6.0") if world == "oil_rig.sdf" else ("1.5", "0.5", "-3.65")
     target_x = float(LaunchConfiguration("target_x").perform(context) or default_target[0])
     target_y = float(LaunchConfiguration("target_y").perform(context) or default_target[1])
     target_z = float(LaunchConfiguration("target_z").perform(context) or default_target[2])
