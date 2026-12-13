@@ -11,6 +11,7 @@ from auv_perception_baseline.defect_detector_node import (
     DetectorConfig,
     OnnxDefectClassifier,
     VALID_DEFECT_TYPES,
+    analyze_lidar_surface_anomalies,
     detect_surface_defect,
     extract_standoff_from_points,
     project_defect_to_odom,
@@ -183,3 +184,33 @@ def test_opencv_fallback_real_gazebo_frames(filename: str, expected_class: str) 
     res = detect_surface_defect(bgr, cfg)
     assert res.defect_type == expected_class
     assert cfg.min_confidence <= res.confidence <= 1.0
+
+
+def test_lidar_surface_anomaly_detection_crack_corrosion_and_clean() -> None:
+    y_vals = np.linspace(-0.3, 0.3, 6)
+    z_vals = np.linspace(-0.3, 0.3, 4)
+    yy, zz = np.meshgrid(y_vals, z_vals)
+    flat_pts = np.column_stack([np.full(yy.size, 2.0), yy.ravel(), zz.ravel()])
+
+    # 1. Clean flat rig leg surface -> 'none'
+    dtype, conf, _, _ = analyze_lidar_surface_anomalies(flat_pts)
+    assert dtype == 'none'
+    assert conf == 0.0
+
+    # 2. Moderate distributed roughness (rust/corrosion pitting) -> 'corrosion'
+    rng = np.random.default_rng(7)
+    rust_pts = flat_pts.copy()
+    rust_pts[:, 0] += rng.uniform(-0.025, 0.025, size=rust_pts.shape[0])
+    dtype_rust, conf_rust, _, dist_rust = analyze_lidar_surface_anomalies(rust_pts)
+    assert dtype_rust == 'corrosion'
+    assert conf_rust >= 0.50
+    assert 1.8 <= dist_rust <= 2.2
+
+    # 3. Deep sharp crack groove in rear sector (-X, 360-deg coverage) -> 'crack'
+    crack_pts = flat_pts.copy()
+    crack_pts[:, 0] = -2.0
+    crack_pts[:4, 0] = -2.12  # 12 cm crack indentation
+    dtype_crack, conf_crack, centroid_crack, _ = analyze_lidar_surface_anomalies(crack_pts)
+    assert dtype_crack == 'crack'
+    assert conf_crack >= 0.55
+    assert centroid_crack[0] < 0.0

@@ -200,6 +200,16 @@ def test_sensors(sdf, params):
     assert int(sonar.find("lidar/scan/vertical/samples").text) == 3
     assert _close(float(sonar.find("lidar/range/max").text), 6.0)
 
+    lidar_360 = _sensor(model, "lidar_360_sensor")
+    assert lidar_360.get("type") == "gpu_lidar"
+    assert lidar_360.find("topic").text == "/bluerov2/lidar"
+    assert _close(float(lidar_360.find("update_rate").text), 10.0)
+    assert int(lidar_360.find("lidar/scan/horizontal/samples").text) == 360
+    assert int(lidar_360.find("lidar/scan/vertical/samples").text) == 16
+    assert _close(float(lidar_360.find("lidar/scan/horizontal/min_angle").text), -math.pi, 1e-4)
+    assert _close(float(lidar_360.find("lidar/scan/horizontal/max_angle").text), math.pi, 1e-4)
+    assert _close(float(lidar_360.find("lidar/range/max").text), 12.0)
+
     dvl = model.find("plugin[@name='auv::systems::DvlSensorSystem']")
     assert dvl is not None
     # base_link, because fixed child links are lumped by the physics engine.
@@ -235,6 +245,7 @@ def test_urdf_frames():
         "depth_link",
         "camera_link",
         "sonar_link",
+        "lidar_link",
         "thruster_1",
         "thruster_8",
     ):

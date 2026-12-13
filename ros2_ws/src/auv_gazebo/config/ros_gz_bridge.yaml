@@ -50,6 +50,18 @@
   gz_type_name: "gz.msgs.PointCloudPacked"
   direction: GZ_TO_ROS
 
+- ros_topic_name: "/lidar/points"
+  gz_topic_name: "/bluerov2/lidar/points"
+  ros_type_name: "sensor_msgs/msg/PointCloud2"
+  gz_type_name: "gz.msgs.PointCloudPacked"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/scan"
+  gz_topic_name: "/bluerov2/lidar"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
 # --- 8 Thrusters Actuation (ROS 2 -> Gazebo) ---
 - ros_topic_name: "/thrusters/cmd_1"
   gz_topic_name: "/model/bluerov2_heavy/joint/thruster_1_joint/cmd_thrust"

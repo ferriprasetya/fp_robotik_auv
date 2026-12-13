@@ -367,6 +367,91 @@ def extract_standoff_from_points(
     return float(np.percentile(valid_ranges, 10))
 
 
+def analyze_lidar_surface_anomalies(
+    points: Optional[np.ndarray],
+    min_range: float = 0.15,
+    max_range: float = 12.0,
+    inspect_range: float = 4.0,
+    crack_roughness_threshold: float = 0.025,
+    corrosion_roughness_threshold: float = 0.012,
+    min_sector_points: int = 12,
+    num_sectors: int = 12,
+    lidar_offset: Tuple[float, float, float] = (0.0, 0.0, 0.22),
+) -> Tuple[str, float, Tuple[float, float, float], float]:
+    """Detect 3D geometric surface anomalies (crack/corrosion) in 360° LiDAR point clouds.
+
+    Divides the 360° horizontal scan around the robot into azimuthal sectors, fits a
+    local plane (SVD) to nearby structure points within ``inspect_range``, and uses
+    the plane-fit residual standard deviation and peak deviation to classify sharp
+    geometric cracks vs. distributed corrosion/roughness.
+
+    Returns ``(defect_type, confidence, centroid_base_link, standoff_distance)``.
+    """
+    if points is None or points.size == 0:
+        return ('none', 0.0, (0.0, 0.0, 0.0), float(inspect_range))
+
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(axis=1)]
+    if pts.shape[0] < min_sector_points:
+        return ('none', 0.0, (0.0, 0.0, 0.0), float(inspect_range))
+
+    ranges = np.linalg.norm(pts, axis=1)
+    effective_max = min(float(max_range), float(inspect_range))
+    pts = pts[(ranges >= float(min_range)) & (ranges <= effective_max)]
+    if pts.shape[0] < min_sector_points:
+        return ('none', 0.0, (0.0, 0.0, 0.0), float(inspect_range))
+
+    angles = np.arctan2(pts[:, 1], pts[:, 0])
+    sector_edges = np.linspace(-np.pi, np.pi, int(num_sectors) + 1)
+    offset_arr = np.asarray(lidar_offset, dtype=np.float64)
+
+    best_type = 'none'
+    best_conf = 0.0
+    best_centroid = (0.0, 0.0, 0.0)
+    best_dist = float(inspect_range)
+
+    for idx in range(int(num_sectors)):
+        lo, hi = sector_edges[idx], sector_edges[idx + 1]
+        in_sector = (angles >= lo) & (angles <= hi if idx == int(num_sectors) - 1 else angles < hi)
+        s_pts = pts[in_sector]
+        if s_pts.shape[0] < int(min_sector_points):
+            continue
+
+        mean_pt = np.mean(s_pts, axis=0)
+        centered = s_pts - mean_pt
+        try:
+            _, _, vh = np.linalg.svd(centered, full_matrices=False)
+        except np.linalg.LinAlgError:
+            continue
+
+        normal = vh[-1]
+        signed_residuals = centered @ normal
+        residual_std = float(np.std(signed_residuals))
+        max_residual = float(np.max(np.abs(signed_residuals)))
+        sector_dist = float(np.linalg.norm(mean_pt))
+
+        if residual_std >= crack_roughness_threshold or max_residual >= 3.0 * crack_roughness_threshold:
+            defect_type = 'crack'
+            ratio = max(residual_std / max(crack_roughness_threshold, 1e-6),
+                        max_residual / max(3.0 * crack_roughness_threshold, 1e-6))
+            conf = float(np.clip(0.55 + 0.25 * (ratio - 1.0), 0.55, 0.95))
+        elif residual_std >= corrosion_roughness_threshold:
+            defect_type = 'corrosion'
+            ratio = residual_std / max(corrosion_roughness_threshold, 1e-6)
+            conf = float(np.clip(0.50 + 0.22 * (ratio - 1.0), 0.50, 0.90))
+        else:
+            continue
+
+        if conf > best_conf or (abs(conf - best_conf) < 1e-6 and sector_dist < best_dist):
+            c_base = mean_pt + offset_arr
+            best_type = defect_type
+            best_conf = conf
+            best_centroid = (float(c_base[0]), float(c_base[1]), float(c_base[2]))
+            best_dist = sector_dist
+
+    return (best_type, best_conf, best_centroid, best_dist)
+
+
 def project_defect_to_odom(
     odom_pos: Tuple[float, float, float],
     odom_quat_xyzw: Tuple[float, float, float, float],
@@ -423,17 +508,26 @@ class DefectDetectorNode(Node):
 
         self.declare_parameter('camera_topic', '/cam/rgb')
         self.declare_parameter('sonar_topic', '/sonar')
+        self.declare_parameter('lidar_topic', '/lidar/points')
         self.declare_parameter('odom_topic', '/odom/filtered')
         self.declare_parameter('output_topic', '/inspect_surface')
         self.declare_parameter('output_frame_id', 'odom')
 
         self.declare_parameter('camera_offset', [0.240000, 0.0, 0.115842])
         self.declare_parameter('sonar_offset', [0.156437, 0.0, 0.195842])
+        self.declare_parameter('lidar_offset', [0.0, 0.0, 0.22])
         self.declare_parameter('camera_hfov_rad', 1.5708)
 
         self.declare_parameter('sonar_min_range', 0.1)
         self.declare_parameter('sonar_max_range', 6.0)
         self.declare_parameter('sonar_front_fov_rad', 0.5236)
+        self.declare_parameter('lidar_min_range', 0.15)
+        self.declare_parameter('lidar_max_range', 12.0)
+        self.declare_parameter('lidar_inspect_range', 4.0)
+        self.declare_parameter('enable_lidar_defect_detection', True)
+        self.declare_parameter('lidar_crack_roughness_threshold', 0.025)
+        self.declare_parameter('lidar_corrosion_roughness_threshold', 0.012)
+        self.declare_parameter('lidar_publish_period_sec', 0.5)
         self.declare_parameter('default_standoff_distance', 1.5)
 
         self.declare_parameter('detector_backend', 'cnn')
@@ -466,10 +560,26 @@ class DefectDetectorNode(Node):
         self.output_frame_id = str(self.get_parameter('output_frame_id').value)
         self.camera_offset = _to_vec3(self.get_parameter('camera_offset').value)
         self.sonar_offset = _to_vec3(self.get_parameter('sonar_offset').value)
+        self.lidar_offset = _to_vec3(self.get_parameter('lidar_offset').value)
         self.camera_hfov_rad = float(self.get_parameter('camera_hfov_rad').value)
         self.sonar_min_range = float(self.get_parameter('sonar_min_range').value)
         self.sonar_max_range = float(self.get_parameter('sonar_max_range').value)
         self.sonar_front_fov_rad = float(self.get_parameter('sonar_front_fov_rad').value)
+        self.lidar_min_range = float(self.get_parameter('lidar_min_range').value)
+        self.lidar_max_range = float(self.get_parameter('lidar_max_range').value)
+        self.lidar_inspect_range = float(self.get_parameter('lidar_inspect_range').value)
+        self.enable_lidar_defect_detection = bool(
+            self.get_parameter('enable_lidar_defect_detection').value
+        )
+        self.lidar_crack_roughness_threshold = float(
+            self.get_parameter('lidar_crack_roughness_threshold').value
+        )
+        self.lidar_corrosion_roughness_threshold = float(
+            self.get_parameter('lidar_corrosion_roughness_threshold').value
+        )
+        self.lidar_publish_period_ns = int(
+            max(float(self.get_parameter('lidar_publish_period_sec').value), 0.1) * 1e9
+        )
         self.default_standoff = float(self.get_parameter('default_standoff_distance').value)
 
         requested_backend = str(self.get_parameter('detector_backend').value).lower()
@@ -497,20 +607,23 @@ class DefectDetectorNode(Node):
         self.bridge = CvBridge()
         self._latest_standoff: float = self.default_standoff
         self._latest_odom: Optional[Odometry] = None
+        self._last_lidar_pub_ns: int = 0
 
         cam_topic = str(self.get_parameter('camera_topic').value)
         sonar_topic = str(self.get_parameter('sonar_topic').value)
+        lidar_topic = str(self.get_parameter('lidar_topic').value)
         odom_topic = str(self.get_parameter('odom_topic').value)
         out_topic = str(self.get_parameter('output_topic').value)
 
         self.create_subscription(Image, cam_topic, self._on_image, qos_profile_sensor_data)
         self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, lidar_topic, self._on_lidar, qos_profile_sensor_data)
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
         self.defect_pub = self.create_publisher(DefectDetection, out_topic, 10)
 
         self.get_logger().info(
             f'defect_detector_node ready (backend={self.active_backend}, '
-            f'cam={cam_topic}, sonar={sonar_topic}, out={out_topic})'
+            f'cam={cam_topic}, sonar={sonar_topic}, lidar={lidar_topic}, out={out_topic})'
         )
 
     def _on_odom(self, msg: Odometry) -> None:
@@ -531,6 +644,68 @@ class DefectDetectorNode(Node):
             self._latest_standoff = float(sonar_dist + self.sonar_offset[0])
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /sonar PointCloud2: {exc}')
+
+    def _on_lidar(self, msg: PointCloud2) -> None:
+        try:
+            raw_pts = point_cloud2.read_points_numpy(
+                msg, field_names=('x', 'y', 'z'), skip_nans=True
+            )
+            lidar_dist = extract_standoff_from_points(
+                raw_pts,
+                min_range=self.lidar_min_range,
+                max_range=self.lidar_max_range,
+                front_fov_rad=self.sonar_front_fov_rad,
+                default_distance=max(self.default_standoff - self.lidar_offset[0], 0.1),
+            )
+            self._latest_standoff = float(lidar_dist + self.lidar_offset[0])
+
+            if not self.enable_lidar_defect_detection:
+                return
+
+            now_ns = self.get_clock().now().nanoseconds
+            if now_ns < self._last_lidar_pub_ns:
+                self._last_lidar_pub_ns = 0
+            if (now_ns - self._last_lidar_pub_ns) < self.lidar_publish_period_ns:
+                return
+
+            defect_type, conf, centroid_base, standoff = analyze_lidar_surface_anomalies(
+                raw_pts,
+                min_range=self.lidar_min_range,
+                max_range=self.lidar_max_range,
+                inspect_range=self.lidar_inspect_range,
+                crack_roughness_threshold=self.lidar_crack_roughness_threshold,
+                corrosion_roughness_threshold=self.lidar_corrosion_roughness_threshold,
+                lidar_offset=self.lidar_offset,
+            )
+            if defect_type == 'none' or conf < self.cfg.min_confidence:
+                return
+
+            if self._latest_odom is not None:
+                p = self._latest_odom.pose.pose.position
+                q = self._latest_odom.pose.pose.orientation
+                rot = quat_to_rotation_matrix(q.x, q.y, q.z, q.w)
+                wp = np.asarray([p.x, p.y, p.z], dtype=np.float64) + rot @ np.asarray(
+                    centroid_base, dtype=np.float64
+                )
+                wx, wy, wz = float(wp[0]), float(wp[1]), float(wp[2])
+            else:
+                wx, wy, wz = centroid_base
+
+            out_msg = DefectDetection()
+            out_msg.header.stamp = (
+                msg.header.stamp
+                if (msg.header.stamp.sec != 0 or msg.header.stamp.nanosec != 0)
+                else self.get_clock().now().to_msg()
+            )
+            out_msg.header.frame_id = self.output_frame_id
+            out_msg.defect_type = defect_type
+            out_msg.confidence = float(conf)
+            out_msg.position = Point(x=wx, y=wy, z=wz)
+            out_msg.standoff_distance = float(standoff)
+            self.defect_pub.publish(out_msg)
+            self._last_lidar_pub_ns = now_ns
+        except Exception as exc:  # noqa: BLE001
+            self.get_logger().warn(f'Failed to parse /lidar/points PointCloud2: {exc}')
 
     def _on_image(self, msg: Image) -> None:
         try:

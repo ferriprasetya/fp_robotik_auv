@@ -24,6 +24,7 @@
   <xacro:fixed_frame name="depth_link"  xyz="-0.210303 0.030000 0.067992"/>
   <xacro:fixed_frame name="camera_link" xyz="0.240000 0 0.115842"/>
   <xacro:fixed_frame name="sonar_link"  xyz="0.156437 0 0.195842"/>
+  <xacro:fixed_frame name="lidar_link"  xyz="0.0 0.0 0.22"/>
 
   <!-- Thruster frames use the same link poses as the SDF. -->
   <xacro:fixed_frame name="thruster_1" xyz="0.1355 -0.100 -0.0725" rpy="0 1.5707963267948966 0.7853981633974483"/>

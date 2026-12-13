@@ -52,6 +52,11 @@ class PidApfConfig:
     sonar_offset: np.ndarray = field(
         default_factory=lambda: np.array([0.0, 0.0, 0.0], dtype=np.float64)
     )
+    lidar_min_range: float = 0.15
+    lidar_max_range: float = 12.0
+    lidar_offset: np.ndarray = field(
+        default_factory=lambda: np.array([0.0, 0.0, 0.22], dtype=np.float64)
+    )
 
 
 def compute_attitude_error_body(
@@ -87,6 +92,31 @@ def compute_attitude_error_body(
     return (angle / v_norm) * vec
 
 
+def _filter_and_shift_points(
+    points: Optional[np.ndarray],
+    min_range: float,
+    max_range: float,
+    sensor_offset: Optional[Sequence[float]] = None,
+) -> np.ndarray:
+    """Filter finite sensor points within [min_range, max_range] and shift to base_link."""
+    if points is None or points.size == 0:
+        return np.empty((0, 3), dtype=np.float64)
+
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(axis=1)]
+    if pts.shape[0] == 0:
+        return np.empty((0, 3), dtype=np.float64)
+
+    raw_dists = np.linalg.norm(pts, axis=1)
+    pts = pts[(raw_dists >= min_range) & (raw_dists <= max_range)]
+    if pts.shape[0] == 0:
+        return np.empty((0, 3), dtype=np.float64)
+
+    if sensor_offset is not None:
+        pts = pts + np.asarray(sensor_offset, dtype=np.float64).reshape(1, 3)
+    return pts
+
+
 def compute_apf_repulsion(
     points: Optional[np.ndarray],
     safe_distance: float = 1.2,
@@ -96,25 +126,15 @@ def compute_apf_repulsion(
     max_range: float = 6.0,
     sonar_offset: Optional[Sequence[float]] = None,
 ) -> np.ndarray:
-    """Compute 3D repulsive force [fx, fy, fz] in base_link frame from sonar obstacle points."""
+    """Compute 3D repulsive force [fx, fy, fz] in base_link frame from obstacle points."""
     if points is None or points.size == 0 or safe_distance <= min_range:
         return np.zeros(3, dtype=np.float64)
 
-    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    pts = pts[np.isfinite(pts).all(axis=1)]
+    pts = _filter_and_shift_points(
+        points, min_range=min_range, max_range=max_range, sensor_offset=sonar_offset
+    )
     if pts.shape[0] == 0:
         return np.zeros(3, dtype=np.float64)
-
-    # Filter raw sonar readings in sonar_link range first
-    raw_dists = np.linalg.norm(pts, axis=1)
-    valid_raw = (raw_dists >= min_range) & (raw_dists <= max_range)
-    pts = pts[valid_raw]
-    if pts.shape[0] == 0:
-        return np.zeros(3, dtype=np.float64)
-
-    # Shift from sonar_link into base_link if mounting offset is provided
-    if sonar_offset is not None:
-        pts = pts + np.asarray(sonar_offset, dtype=np.float64).reshape(1, 3)
 
     dists = np.linalg.norm(pts, axis=1)
     mask = (dists >= min_range) & (dists <= safe_distance)
@@ -158,6 +178,7 @@ class PidApfController:
         dt: float,
         sonar_points: Optional[np.ndarray] = None,
         current_twist_body: Optional[Tuple[float, float, float, float, float, float]] = None,
+        lidar_points: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """Compute clamped 6-DOF wrench [fx, fy, fz, tx, ty, tz] in base_link frame."""
         dt_safe = max(float(dt), 1e-4)
@@ -197,16 +218,39 @@ class PidApfController:
             + self.cfg.kd * derivative
         )
 
-        if self.cfg.apf_enabled and sonar_points is not None:
-            wrench[:3] += compute_apf_repulsion(
-                sonar_points,
-                safe_distance=self.cfg.apf_safe_distance,
-                repulsive_gain=self.cfg.apf_repulsive_gain,
-                max_force=self.cfg.apf_max_force,
-                min_range=self.cfg.sonar_min_range,
-                max_range=self.cfg.sonar_max_range,
-                sonar_offset=self.cfg.sonar_offset,
-            )
+        if self.cfg.apf_enabled and (sonar_points is not None or lidar_points is not None):
+            obstacle_chunks = []
+            if sonar_points is not None:
+                s_pts = _filter_and_shift_points(
+                    sonar_points,
+                    min_range=self.cfg.sonar_min_range,
+                    max_range=self.cfg.sonar_max_range,
+                    sensor_offset=self.cfg.sonar_offset,
+                )
+                if s_pts.shape[0] > 0:
+                    obstacle_chunks.append(s_pts)
+            if lidar_points is not None:
+                l_pts = _filter_and_shift_points(
+                    lidar_points,
+                    min_range=self.cfg.lidar_min_range,
+                    max_range=self.cfg.lidar_max_range,
+                    sensor_offset=self.cfg.lidar_offset,
+                )
+                if l_pts.shape[0] > 0:
+                    obstacle_chunks.append(l_pts)
+            if obstacle_chunks:
+                combined_pts = np.vstack(obstacle_chunks)
+                effective_min = min(self.cfg.sonar_min_range, self.cfg.lidar_min_range)
+                effective_max = max(self.cfg.sonar_max_range, self.cfg.lidar_max_range)
+                wrench[:3] += compute_apf_repulsion(
+                    combined_pts,
+                    safe_distance=self.cfg.apf_safe_distance,
+                    repulsive_gain=self.cfg.apf_repulsive_gain,
+                    max_force=self.cfg.apf_max_force,
+                    min_range=effective_min,
+                    max_range=effective_max,
+                    sonar_offset=None,
+                )
 
         return np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
 
@@ -226,6 +270,7 @@ class BaselinePidNode(Node):
 
         self.declare_parameter('odom_topic', '/odom/filtered')
         self.declare_parameter('sonar_topic', '/sonar')
+        self.declare_parameter('lidar_topic', '/lidar/points')
         self.declare_parameter('target_pose_topic', '/target_pose')
         self.declare_parameter('cmd_wrench_topic', '/cmd_wrench')
         self.declare_parameter('base_frame_id', 'base_link')
@@ -251,6 +296,9 @@ class BaselinePidNode(Node):
         self.declare_parameter('apf.sonar_min_range', 0.1)
         self.declare_parameter('apf.sonar_max_range', 6.0)
         self.declare_parameter('apf.sonar_offset', [0.156437, 0.0, 0.195842])
+        self.declare_parameter('apf.lidar_min_range', 0.15)
+        self.declare_parameter('apf.lidar_max_range', 12.0)
+        self.declare_parameter('apf.lidar_offset', [0.0, 0.0, 0.22])
 
         cfg = PidApfConfig(
             kp=_to_vec(self.get_parameter('pid.kp').value, 6),
@@ -272,6 +320,9 @@ class BaselinePidNode(Node):
             sonar_min_range=float(self.get_parameter('apf.sonar_min_range').value),
             sonar_max_range=float(self.get_parameter('apf.sonar_max_range').value),
             sonar_offset=_to_vec(self.get_parameter('apf.sonar_offset').value, 3),
+            lidar_min_range=float(self.get_parameter('apf.lidar_min_range').value),
+            lidar_max_range=float(self.get_parameter('apf.lidar_max_range').value),
+            lidar_offset=_to_vec(self.get_parameter('apf.lidar_offset').value, 3),
         )
 
         self.controller = PidApfController(cfg)
@@ -283,17 +334,20 @@ class BaselinePidNode(Node):
         self._latest_odom: Optional[Odometry] = None
         self._latest_target: Optional[PoseStamped] = None
         self._latest_sonar_pts: Optional[np.ndarray] = None
+        self._latest_lidar_pts: Optional[np.ndarray] = None
         self._last_odom_time_ns: Optional[int] = None
         self._last_target_time_ns: Optional[int] = None
         self._last_tick_ns: Optional[int] = None
 
         odom_topic = str(self.get_parameter('odom_topic').value)
         sonar_topic = str(self.get_parameter('sonar_topic').value)
+        lidar_topic = str(self.get_parameter('lidar_topic').value)
         target_topic = str(self.get_parameter('target_pose_topic').value)
         cmd_topic = str(self.get_parameter('cmd_wrench_topic').value)
 
         self.create_subscription(Odometry, odom_topic, self._on_odom, 10)
         self.create_subscription(PointCloud2, sonar_topic, self._on_sonar, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, lidar_topic, self._on_lidar, qos_profile_sensor_data)
         self.create_subscription(PoseStamped, target_topic, self._on_target, 10)
         self.wrench_pub = self.create_publisher(WrenchStamped, cmd_topic, 10)
 
@@ -318,6 +372,14 @@ class BaselinePidNode(Node):
         except Exception as exc:  # noqa: BLE001
             self.get_logger().warn(f'Failed to parse /sonar PointCloud2: {exc}')
 
+    def _on_lidar(self, msg: PointCloud2) -> None:
+        try:
+            self._latest_lidar_pts = point_cloud2.read_points_numpy(
+                msg, field_names=('x', 'y', 'z'), skip_nans=True
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.get_logger().warn(f'Failed to parse /lidar/points PointCloud2: {exc}')
+
     def _publish_zero_wrench(self, now_msg) -> None:
         msg = WrenchStamped()
         msg.header.stamp = now_msg
@@ -334,6 +396,7 @@ class BaselinePidNode(Node):
             self._latest_odom = None
             self._latest_target = None
             self._latest_sonar_pts = None
+            self._latest_lidar_pts = None
             self._last_odom_time_ns = None
             self._last_target_time_ns = None
             self.controller.reset()
@@ -369,6 +432,7 @@ class BaselinePidNode(Node):
             target_quat_xyzw=(tq.x, tq.y, tq.z, tq.w),
             dt=self.control_dt,
             sonar_points=self._latest_sonar_pts,
+            lidar_points=self._latest_lidar_pts,
             current_twist_body=(
                 cv_lin.x, cv_lin.y, cv_lin.z,
                 cv_ang.x, cv_ang.y, cv_ang.z,
