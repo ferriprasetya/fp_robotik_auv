@@ -85,3 +85,18 @@ def test_trochoid_wave_elevation_and_gradient_undulate() -> None:
     assert max(etas) > 0.2
     assert min(etas) < -0.2
     assert any(abs(gx) > 0.02 or abs(gy) > 0.02 for gx, gy in grads)
+
+
+def test_camera_preview_gui_config_is_valid_and_top_right() -> None:
+    import xml.etree.ElementTree as ET
+
+    gui_cfg = PACKAGE / 'config' / 'camera_preview_gui.config'
+    assert gui_cfg.is_file()
+    wrapped = f'<root>{gui_cfg.read_text(encoding="utf-8").replace("<?xml version=\"1.0\"?>", "")}</root>'
+    root = ET.fromstring(wrapped)
+    img_plugin = root.find(".//plugin[@filename='ImageDisplay']")
+    assert img_plugin is not None
+    assert img_plugin.findtext('topic') == '/bluerov2/camera/image'
+    anchors = [(el.attrib.get('own'), el.attrib.get('target')) for el in img_plugin.findall('.//anchors/line')]
+    assert ('right', 'right') in anchors
+    assert ('top', 'top') in anchors
