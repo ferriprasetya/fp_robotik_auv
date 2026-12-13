@@ -162,7 +162,24 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | **RL Worker 4** | **Anggota 2** | Robustness Gelombang & Marine Life Stress (**SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (Seed `42` & `101`, CPU `--n-envs 8`) | `best_model.zip` → `inspect_policy_ppo.onnx` | `PENDING` | - |
 | **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | `inspect_policy_nodr.onnx`, 6 metrik, video | `PENDING` | - |
-| **RL Worker 7** | **Anggota 7** | Main **SAC** (Seed `202`, `--dr`) | [`inspect_policy_s202.onnx`](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202.onnx) | `DONE` | 1,2 juta langkah kumulatif; reward evaluasi terbaik +532,53 (3/5 misi berhasil) |
+| **RL Worker 7** | **Anggota 7** | Main **SAC** (Seed `202`, `--dr`) | [Model utama](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202.onnx) dan [model fallback](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202_fallback.onnx) | `DONE` | 48/90 misi berhasil (53,3%) pada evaluasi ONNX dengan batas 60 detik |
 | **Autonomy** | **Anggota 7** | Implementasi `auv_autonomy` (FSM 5s + ONNX + switch RL/PID) | Node ROS 2 aktif di `full_simulation` | `PENDING` | - |
 
 Uji ulang SAC seed `202` memakai 30 episode deterministik di `oil_rig` tanpa domain randomization (seed `1000`–`1029`). Model dengan reward evaluasi terbaik berhasil di 8/30 episode, dengan 9 tabrakan dan 13 timeout. Model final juga berhasil di 8/30 episode, dengan 7 tabrakan dan 15 timeout. Keduanya memperoleh success rate 26,7%, di bawah target offline 90%.
+
+Strategi evaluasi 60 detik memakai model final pada 1,2 juta langkah kumulatif sebagai model utama. Jika episode masih berlangsung setelah 40 detik simulasi, policy beralih ke checkpoint pada 1,1 juta langkah kumulatif. Di simulator Python `oil_rig` tanpa domain randomization, kedua ekspor ONNX diuji pada seed `2000`–`2029`, `3000`–`3029`, dan `4000`–`4029`.
+
+| Strategi ONNX | Berhasil | Tabrakan | Timeout |
+| :--- | ---: | ---: | ---: |
+| Model utama saja | 46/90 | 33 | 11 |
+| Beralih pada detik ke-40 | 48/90 | 33 | 9 |
+
+Jalankan dari root repositori dengan dependensi `rl_training` terpasang.
+
+```bash
+for seed in 2000 3000 4000; do
+  python rl_training/training/evaluate_sac_fallback.py --seed-start "$seed"
+done
+```
+
+Peralihan policy berlaku di skrip evaluasi Python. Integrasi dan validasi ROS 2/Gazebo masih diperlukan.
