@@ -58,6 +58,14 @@ class WaveSurfaceAnimatorNode(Node):
             SetEntityPose, f'/world/{world_name}/set_pose'
         )
         self._start_ns: int | None = None
+        self._last_tick_s: float | None = None
+        self._flow_layers = [
+            [-2.0, 0.0, -1.4],
+            [1.5, 0.0, -3.2],
+            [4.2, 0.0, -4.8],
+            [0.0, 0.0, -6.4],
+        ]
+        self._flow_base_z = (-1.4, -3.2, -4.8, -6.4)
         self.create_timer(1.0 / rate_hz, self._on_tick)
         self.get_logger().info(
             f'wave_surface_animator ready (preset={preset}, rate={rate_hz:.1f} Hz)'
@@ -71,26 +79,52 @@ class WaveSurfaceAnimatorNode(Node):
         if self._start_ns is None:
             self._start_ns = now_ns
         t_sim = max(0.0, (now_ns - self._start_ns) / 1e9)
+        dt = 0.0 if self._last_tick_s is None else max(0.0, min(0.2, t_sim - self._last_tick_s))
+        self._last_tick_s = t_sim
 
         if self.animate_coast_waves:
             eta = self.model.waves.elevation(3.0, 0.0, t_sim)
             detadx, detady = self.model.waves.surface_gradient(3.0, 0.0, t_sim)
-            # Gentle tilt keeps the 48 m mesh near z=0 while undulating & gliding ripples
-            pitch = -0.35 * math.atan(detadx)
-            roll = 0.35 * math.atan(detady)
+            # Clear surface undulation + travelling wave ripple across the 48 m water mesh
+            pitch = -0.85 * math.atan(detadx)
+            roll = 0.85 * math.atan(detady)
             qx, qy, qz, qw = _rpy_to_quat(roll, pitch, 0.0)
 
             req = SetEntityPose.Request()
             req.entity.name = 'coast_waves'
             req.entity.type = 2  # MODEL
-            req.pose.position.x = float(1.5 * math.sin(0.35 * t_sim))
-            req.pose.position.y = float(1.0 * math.cos(0.28 * t_sim))
+            req.pose.position.x = float(2.5 * math.sin(0.45 * t_sim))
+            req.pose.position.y = float(1.6 * math.cos(0.35 * t_sim))
             req.pose.position.z = float(eta)
             req.pose.orientation.x = qx
             req.pose.orientation.y = qy
             req.pose.orientation.z = qz
             req.pose.orientation.w = qw
             self.pose_client.call_async(req)
+
+            # Animate underwater water-parcel layers with real 3D orbital + current flow
+            for idx, (layer, z0) in enumerate(zip(self._flow_layers, self._flow_base_z)):
+                vx, vy, vz = self.model.vector(t_sim, depth_z_enu=layer[2], x=layer[0], y=layer[1])
+                layer[0] += vx * dt
+                layer[1] += vy * dt
+                layer[2] = min(z0 + 0.45, max(z0 - 0.45, layer[2] + vz * dt))
+                if layer[0] > 7.0:
+                    layer[0] = -4.0
+                elif layer[0] < -4.0:
+                    layer[0] = 7.0
+                if layer[1] > 4.0:
+                    layer[1] = -4.0
+                elif layer[1] < -4.0:
+                    layer[1] = 4.0
+
+                p_req = SetEntityPose.Request()
+                p_req.entity.name = f'water_flow_{idx}'
+                p_req.entity.type = 2
+                p_req.pose.position.x = float(layer[0])
+                p_req.pose.position.y = float(layer[1])
+                p_req.pose.position.z = float(layer[2])
+                p_req.pose.orientation.w = 1.0
+                self.pose_client.call_async(p_req)
         else:
             for idx, x_pos in enumerate(STRIP_X_POSITIONS):
                 eta = self.model.waves.elevation(x_pos, 0.0, t_sim)
