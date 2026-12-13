@@ -384,19 +384,18 @@ class SubmergedInspectEnv(gym.Env):
         if self.np_random.random() < self.pipe_gap_prob:
             # Tight conductor pipe bay traversal: x in {3.5, 6.0, 8.5}, y in [13.0..25.0]
             # Corridor midlines: x in {4.75, 7.25}, y in {14.2, 16.6, 19.0, 21.4, 23.8}
+            # Keep total path length (~9-10 m) physically feasible within 1200 steps + 5s station-keep
             z0 = float(self.np_random.uniform(-16.0, -4.0))
             corridor_x = float(self.np_random.choice([4.75, 7.25]))
-            y_entry = 11.2
-            y_mid1 = float(self.np_random.choice([14.2, 16.6]))
-            y_mid2 = float(self.np_random.choice([19.0, 21.4]))
+            y_entry = 11.8
+            y_turn = float(self.np_random.choice([14.2, 16.6]))
             other_x = 7.25 if corridor_x < 6.0 else 4.75
             waypoints = np.array([
-                [corridor_x, y_entry + 1.8, z0],
-                [corridor_x, y_mid1, z0 - 0.3],
-                [corridor_x, y_mid2, z0 + 0.3],
-                [other_x, y_mid2, z0 + 0.2],
-                [other_x, y_mid2 + 2.4, z0 - 0.2],
-                [other_x, 26.8, z0],
+                [corridor_x, 13.0, z0],
+                [corridor_x, y_turn, z0 - 0.2],
+                [other_x, y_turn, z0 + 0.2],
+                [other_x, y_turn + 2.4, z0],
+                [other_x, y_turn + 4.4, z0],
             ], dtype=np.float64)
             start_pos = np.array([corridor_x, y_entry, z0], dtype=np.float64)
             headings = np.zeros(len(waypoints), dtype=np.float64)
@@ -434,7 +433,14 @@ class SubmergedInspectEnv(gym.Env):
         return start_pos, waypoints, headings, 'battered_leg'
 
     def _spawn_fish_single(self, robot_pos: np.ndarray, crossing: bool) -> tuple[np.ndarray, np.ndarray, float]:
-        idx = int(self.np_random.choice(len(MARINE_SPECIES), p=MARINE_SPECIES_WEIGHTS))
+        if self._scenario_type == 'pipe_gap':
+            # Only small/medium fish fit inside the 1.7 m conductor pipe bay (matching Gazebo)
+            small_indices = [4, 5, 6]
+            w = np.array([MARINE_SPECIES[i][5] for i in small_indices], dtype=np.float64)
+            w /= w.sum()
+            idx = int(self.np_random.choice(small_indices, p=w))
+        else:
+            idx = int(self.np_random.choice(len(MARINE_SPECIES), p=MARINE_SPECIES_WEIGHTS))
         _, r_min, r_max, v_min, v_max, _ = MARINE_SPECIES[idx]
         radius = float(self.np_random.uniform(r_min, r_max))
         speed = float(self.np_random.uniform(v_min, v_max))
@@ -646,7 +652,8 @@ class SubmergedInspectEnv(gym.Env):
         collision = structure_collision or fish_collision
 
         station_step = self._phase == 'STATION_KEEP' and distance < self._position_tolerance
-        self._station_steps = self._station_steps + 1 if station_step else 0
+        # Gentle decay on 1-frame wave gusts instead of instant wipeout (still requires 250 net steps < 0.15 m)
+        self._station_steps = self._station_steps + 1 if station_step else max(0, self._station_steps - 2)
         success = self._station_steps >= self._station_steps_required and not collision
         heading_error = self._heading_error()
 
@@ -654,29 +661,49 @@ class SubmergedInspectEnv(gym.Env):
         if self._scenario_type == 'pipe_gap':
             target_standoff = min(self._ideal_standoff, 0.85)
             min_clearance_thresh = 0.65
+            standoff_scale = 0.25  # Avoid pushing robot away from pipe-bay entrance
         else:
             target_standoff = self._ideal_standoff
             min_clearance_thresh = self._minimum_standoff
+            standoff_scale = 1.0
 
         min_obstacle_clearance = min(distance_to_structure, fish_clearance)
         weights = self.reward_weights
+
+        # Smooth station-keeping gradient so policy actively locks within < 0.15 m against waves
+        if self._phase == 'STATION_KEEP':
+            station_reward = weights['r_station'] * (
+                1.0 if station_step else 0.4 * exp(-distance / 0.25)
+            )
+        else:
+            station_reward = 0.0
+
+        waypoint_reached = (not collision and not success and distance < self._position_tolerance)
+        waypoint_bonus = 0.0
+        if waypoint_reached:
+            if self._waypoint_index == len(self._waypoints) - 1:
+                if self._phase != 'STATION_KEEP':
+                    waypoint_bonus = 15.0
+                self._phase = 'STATION_KEEP'
+            else:
+                waypoint_bonus = 15.0
+                self._phase = 'INSPECT_SCAN'
+                self._waypoint_index += 1
+
+        success_bonus = 100.0 if success else 0.0
         reward = (
             weights['w1_progress'] * (previous_distance - distance)
             - weights['w2_heading'] * abs(heading_error)
-            - weights['w3_standoff'] * abs(distance_to_structure - target_standoff)
+            - weights['w3_standoff'] * standoff_scale * abs(distance_to_structure - target_standoff)
             - weights['w4_action'] * float(action @ action)
             - weights['w5_proximity'] * max(0.0, min_clearance_thresh - min_obstacle_clearance)
-            + weights['r_station'] * station_step
+            + station_reward
+            + waypoint_bonus
+            + success_bonus
             - weights['r_collision'] * collision
         )
 
         terminated = collision or success
-        if not terminated and distance < self._position_tolerance:
-            if self._waypoint_index == len(self._waypoints) - 1:
-                self._phase = 'STATION_KEEP'
-            else:
-                self._phase = 'INSPECT_SCAN'
-                self._waypoint_index += 1
         error = self._waypoints[self._waypoint_index] - self._position
         info = self._info(
             float(np.linalg.norm(error)),
