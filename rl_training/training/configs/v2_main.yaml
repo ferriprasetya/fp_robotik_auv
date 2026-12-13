@@ -4,7 +4,7 @@
 
 algorithm: "sac"
 seed: 42
-total_timesteps: 1200000
+total_timesteps: 1500000
 enable_dr: true
 run_tag: "v2_main"
 
@@ -15,7 +15,7 @@ env:
   fish_density: "standard"
   pipe_gap_prob: 0.35
   stress_scale: 1.0
-  max_steps: 1200
+  max_steps: 1800
 
 reward_weights:
   w1_progress: 25.0
@@ -28,9 +28,12 @@ reward_weights:
 
 hyperparams:
   learning_rate: 3.0e-4
-  batch_size: 256
-  buffer_size: 300000
+  batch_size: 512
+  buffer_size: 500000
   learning_starts: 5000
+  train_freq: 2
+  gradient_steps: 2
+  target_entropy: -2.0
   gamma: 0.99
   net_arch: [256, 256]
 
