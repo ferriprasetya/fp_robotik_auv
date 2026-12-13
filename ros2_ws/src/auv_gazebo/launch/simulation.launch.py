@@ -26,6 +26,8 @@ def launch_setup(context, *args, **kwargs):
     trial_id = LaunchConfiguration("trial_id").perform(context)
     headless = LaunchConfiguration("headless").perform(context).lower() in ("true", "1")
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() in ("true", "1")
+    offshore_physics = LaunchConfiguration("offshore_physics").perform(context).lower() in ("true", "1")
+    java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context).strip()
     log_file = LaunchConfiguration("current_log").perform(context)
     response_log = LaunchConfiguration("response_log").perform(context)
     if log_file.lower() == "auto":
@@ -92,6 +94,8 @@ def launch_setup(context, *args, **kwargs):
                 "constant_direction_deg": float(scenario_config.get("direction_deg", 90.0)),
                 "min_speed_mps": float(scenario_config.get("min_speed_mps", 0.2)),
                 "max_speed_mps": float(scenario_config.get("max_speed_mps", 0.6)),
+                "offshore_physics": offshore_physics,
+                "java_sea_preset": java_sea_preset,
                 "log_file": log_file,
             }],
         ),
@@ -118,6 +122,8 @@ def generate_launch_description():
         DeclareLaunchArgument("scenario", default_value="E1", description="E1 calm, E2 constant, E3 dynamic, or E4 dynamic ablation profile."),
         DeclareLaunchArgument("headless", default_value="true", description="Use Gazebo server-only mode."),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("offshore_physics", default_value="false", description="Enable DAVE stratified current, Gauss-Markov turbulence, and 3D orbital waves."),
+        DeclareLaunchArgument("java_sea_preset", default_value="", description="Optional Copernicus Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon)."),
         DeclareLaunchArgument("seed", default_value="1", description="Seed for reproducible E3/E4 current profile."),
         DeclareLaunchArgument("trial_id", default_value="trial_001"),
         DeclareLaunchArgument("spawn_x", default_value="0.95"),

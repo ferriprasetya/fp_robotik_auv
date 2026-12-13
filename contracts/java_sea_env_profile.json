@@ -1,0 +1,239 @@
+{
+  "source": "Copernicus Marine Service (https://data.marine.copernicus.eu/) - GLOBAL_MULTIYEAR_PHY_001_030",
+  "region": {
+    "name": "Java Sea (Central-East)",
+    "lat_range": [
+      -7.4167,
+      -3.0833
+    ],
+    "lon_range": [
+      108.6667,
+      116.25
+    ],
+    "time_span": [
+      "2025-12-19",
+      "2026-10-27"
+    ],
+    "num_days": 313,
+    "sample_site_lat_lon": [
+      -6.0,
+      112.5
+    ]
+  },
+  "domain_randomization": {
+    "surface_speed_p05_p50_p95_p99_mps": [
+      0.0469,
+      0.2208,
+      0.4521,
+      0.5916
+    ],
+    "speed_range_mps": [
+      0.0469,
+      0.5323
+    ],
+    "density_range_kg_m3": [
+      1016.97,
+      1021.89
+    ],
+    "nominal_density_kg_m3": 1019.99,
+    "wave_amplitude_range_m": [
+      0.15,
+      0.6
+    ],
+    "wave_period_range_s": [
+      3.5,
+      6.5
+    ],
+    "turbulence_amp_range": [
+      0.04,
+      0.12
+    ],
+    "stratified_depth_scale": [
+      [
+        0.0,
+        1.0
+      ],
+      [
+        -0.494,
+        1.0
+      ],
+      [
+        -1.541,
+        0.9676
+      ],
+      [
+        -2.646,
+        0.9384
+      ],
+      [
+        -3.819,
+        0.9113
+      ],
+      [
+        -5.078,
+        0.8849
+      ],
+      [
+        -6.441,
+        0.8575
+      ],
+      [
+        -7.93,
+        0.8556
+      ],
+      [
+        -9.573,
+        0.8351
+      ]
+    ]
+  },
+  "evaluation_presets": {
+    "java_sea_transition": {
+      "name": "Transitional Season (Normal Ops)",
+      "date": "2026-04-23",
+      "surface_speed_mps": 0.2206,
+      "surface_direction_deg": 279.88,
+      "depth_levels_enu_m": [
+        -0.494,
+        -1.541,
+        -2.646,
+        -3.819,
+        -5.078,
+        -6.441,
+        -7.93,
+        -9.573
+      ],
+      "uo_mps": [
+        0.0378,
+        0.0494,
+        0.0616,
+        0.0726,
+        0.0836,
+        0.094,
+        0.1013,
+        0.1068
+      ],
+      "vo_mps": [
+        -0.2173,
+        -0.2173,
+        -0.2167,
+        -0.2155,
+        -0.2142,
+        -0.2124,
+        -0.21,
+        -0.2063
+      ],
+      "density_kg_m3": [
+        1019.43,
+        1019.44,
+        1019.45,
+        1019.45,
+        1019.45,
+        1019.46,
+        1019.46,
+        1019.46
+      ],
+      "wave_amplitude_m": 0.25,
+      "wave_period_s": 4.5,
+      "turbulence_amp": 0.05
+    },
+    "java_sea_west_monsoon": {
+      "name": "West Monsoon Peak (Dec-Feb)",
+      "date": "2026-01-13",
+      "surface_speed_mps": 0.5313,
+      "surface_direction_deg": 317.33,
+      "depth_levels_enu_m": [
+        -0.494,
+        -1.541,
+        -2.646,
+        -3.819,
+        -5.078,
+        -6.441,
+        -7.93,
+        -9.573
+      ],
+      "uo_mps": [
+        0.3906,
+        0.3815,
+        0.3742,
+        0.3668,
+        0.3601,
+        0.3528,
+        0.3455,
+        0.3381
+      ],
+      "vo_mps": [
+        -0.3601,
+        -0.3571,
+        -0.3546,
+        -0.3522,
+        -0.3497,
+        -0.3473,
+        -0.3442,
+        -0.3418
+      ],
+      "density_kg_m3": [
+        1019.76,
+        1019.76,
+        1019.76,
+        1019.76,
+        1019.76,
+        1019.76,
+        1019.76,
+        1019.76
+      ],
+      "wave_amplitude_m": 0.55,
+      "wave_period_s": 5.5,
+      "turbulence_amp": 0.09
+    },
+    "java_sea_east_monsoon": {
+      "name": "East Monsoon Peak (Jun-Aug)",
+      "date": "2026-07-09",
+      "surface_speed_mps": 0.495,
+      "surface_direction_deg": 151.98,
+      "depth_levels_enu_m": [
+        -0.494,
+        -1.541,
+        -2.646,
+        -3.819,
+        -5.078,
+        -6.441,
+        -7.93,
+        -9.573
+      ],
+      "uo_mps": [
+        -0.437,
+        -0.4285,
+        -0.4212,
+        -0.4157,
+        -0.4102,
+        -0.4053,
+        -0.3998,
+        -0.3931
+      ],
+      "vo_mps": [
+        0.2326,
+        0.2277,
+        0.2234,
+        0.2191,
+        0.2149,
+        0.21,
+        0.2039,
+        0.1953
+      ],
+      "density_kg_m3": [
+        1020.65,
+        1020.65,
+        1020.65,
+        1020.65,
+        1020.65,
+        1020.65,
+        1020.65,
+        1020.65
+      ],
+      "wave_amplitude_m": 0.45,
+      "wave_period_s": 5.0,
+      "turbulence_amp": 0.08
+    }
+  }
+}

@@ -234,3 +234,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+---
+
+## 9. Sumber Data Oseanografi (Laut Jawa)
+
+- **Copernicus Marine Service:** [https://data.marine.copernicus.eu/](https://data.marine.copernicus.eu/)
+  - Produk Fisika Laut (`GLOBAL_MULTIYEAR_PHY_001_030` / GLORYS12V1): digunakan sebagai acuan profil arus laut (`uo`, `vo`), suhu (`thetao`), dan salinitas (`so`) lintas kedalaman untuk skenario simulasi lepas pantai Laut Jawa.

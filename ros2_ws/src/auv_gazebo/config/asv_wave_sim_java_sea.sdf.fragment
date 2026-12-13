@@ -1,0 +1,23 @@
+<!-- Optional gz-waves1 (srmainwaring/asv_wave_sim) Trochoid wave configuration
+     calibrated to Java Sea West Monsoon (contracts/java_sea_env_profile.json).
+     Include this <model> inside a Gazebo Harmonic (gz-sim8) world when gz-waves1
+     is installed on an RTX simulation workstation. -->
+<model name="java_sea_trochoid_waves">
+  <static>true</static>
+  <plugin filename="gz-waves1-waves-model-system" name="gz::sim::systems::WavesModel">
+    <static>0</static>
+    <update_rate>30</update_rate>
+    <wave>
+      <tile_size>256</tile_size>
+      <cell_count>128</cell_count>
+      <algorithm>trochoid</algorithm>
+      <number>3</number>
+      <scale>1.5</scale>
+      <angle>0.4</angle>
+      <amplitude>0.55</amplitude>
+      <period>5.5</period>
+      <steepness>1.0</steepness>
+      <direction>0.735 -0.678</direction>
+    </wave>
+  </plugin>
+</model>
