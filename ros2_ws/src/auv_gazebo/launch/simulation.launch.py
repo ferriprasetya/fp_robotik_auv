@@ -28,6 +28,7 @@ def launch_setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context).lower() in ("true", "1")
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context).lower() in ("true", "1")
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context).strip()
+    camera_preview = LaunchConfiguration("camera_preview").perform(context).lower() in ("true", "1")
     log_file = LaunchConfiguration("current_log").perform(context)
     response_log = LaunchConfiguration("response_log").perform(context)
     if log_file.lower() == "auto":
@@ -53,6 +54,9 @@ def launch_setup(context, *args, **kwargs):
     gazebo_command = ["gz", "sim", "-r"]
     if headless:
         gazebo_command.append("-s")
+    elif camera_preview:
+        gui_cfg = os.path.join(gazebo_share, "config", "camera_preview_gui.config")
+        gazebo_command.extend(["--gui-config", gui_cfg])
     gazebo_command.append(world_path)
 
     spawn_arguments = {
@@ -124,6 +128,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("offshore_physics", default_value="false", description="Enable DAVE stratified current, Gauss-Markov turbulence, and 3D orbital waves."),
         DeclareLaunchArgument("java_sea_preset", default_value="", description="Optional Copernicus Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon)."),
+        DeclareLaunchArgument("camera_preview", default_value="true", description="Show top-right front-camera POV box in Gazebo GUI."),
         DeclareLaunchArgument("seed", default_value="1", description="Seed for reproducible E3/E4 current profile."),
         DeclareLaunchArgument("trial_id", default_value="trial_001"),
         DeclareLaunchArgument("spawn_x", default_value="0.95"),

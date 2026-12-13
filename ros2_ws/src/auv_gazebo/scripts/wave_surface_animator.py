@@ -39,11 +39,17 @@ class WaveSurfaceAnimatorNode(Node):
         self.declare_parameter('java_sea_preset', 'java_sea_west_monsoon')
         self.declare_parameter('update_rate_hz', 15.0)
         self.declare_parameter('seed', 42)
+        self.declare_parameter('orbit_robot', True)
+        self.declare_parameter('orbit_radius_m', 2.05)
+        self.declare_parameter('orbit_speed_rad_s', 0.25)
 
         world_name = str(self.get_parameter('world_name').value)
         preset = str(self.get_parameter('java_sea_preset').value)
         rate_hz = max(float(self.get_parameter('update_rate_hz').value), 1.0)
         seed = int(self.get_parameter('seed').value)
+        self.orbit_robot = bool(self.get_parameter('orbit_robot').value)
+        self.orbit_radius = float(self.get_parameter('orbit_radius_m').value)
+        self.orbit_speed = float(self.get_parameter('orbit_speed_rad_s').value)
 
         self.model = DaveOffshoreCurrentModel(java_sea_preset=preset, seed=seed)
         self.pose_client = self.create_client(
@@ -83,6 +89,27 @@ class WaveSurfaceAnimatorNode(Node):
             req.pose.orientation.z = qz
             req.pose.orientation.w = qw
             self.pose_client.call_async(req)
+
+        if self.orbit_robot:
+            # Orbit around pier center (3.0, 0.0, -4.2) while keeping front camera (+X) facing the shaft
+            angle = math.pi + self.orbit_speed * t_sim
+            rx = 3.0 + self.orbit_radius * math.cos(angle)
+            ry = 0.0 + self.orbit_radius * math.sin(angle)
+            rz = -4.2 + 1.0 * math.sin(0.35 * t_sim)
+            yaw = math.atan2(-math.sin(angle), -math.cos(angle))
+            rqx, rqy, rqz, rqw = _rpy_to_quat(0.0, 0.0, yaw)
+
+            r_req = SetEntityPose.Request()
+            r_req.entity.name = 'bluerov2_camera_preview_pod'
+            r_req.entity.type = 2
+            r_req.pose.position.x = float(rx)
+            r_req.pose.position.y = float(ry)
+            r_req.pose.position.z = float(rz)
+            r_req.pose.orientation.x = rqx
+            r_req.pose.orientation.y = rqy
+            r_req.pose.orientation.z = rqz
+            r_req.pose.orientation.w = rqw
+            self.pose_client.call_async(r_req)
 
 
 def main() -> None:

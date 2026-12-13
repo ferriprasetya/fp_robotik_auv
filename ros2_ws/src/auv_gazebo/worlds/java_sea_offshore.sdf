@@ -72,5 +72,28 @@
     <model name="wave_strip_6"><static>true</static><pose>7.50 0 0 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>2.35 20.0 0.06</size></box></geometry><material><ambient>0.04 0.26 0.36 0.62</ambient><diffuse>0.06 0.38 0.50 0.62</diffuse><specular>0.65 0.78 0.85 0.7</specular><pbr><metal><roughness>0.22</roughness><metalness>0.12</metalness></metal></pbr></material></visual></link></model>
     <model name="wave_strip_7"><static>true</static><pose>9.75 0 0 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>2.35 20.0 0.06</size></box></geometry><material><ambient>0.04 0.26 0.36 0.62</ambient><diffuse>0.06 0.38 0.50 0.62</diffuse><specular>0.65 0.78 0.85 0.7</specular><pbr><metal><roughness>0.22</roughness><metalness>0.12</metalness></metal></pbr></material></visual></link></model>
     <model name="wave_strip_8"><static>true</static><pose>12.00 0 0 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>2.35 20.0 0.06</size></box></geometry><material><ambient>0.04 0.26 0.36 0.62</ambient><diffuse>0.06 0.38 0.50 0.62</diffuse><specular>0.65 0.78 0.85 0.7</specular><pbr><metal><roughness>0.22</roughness><metalness>0.12</metalness></metal></pbr></material></visual></link></model>
+
+    <!-- Front-camera POV pod at nominal inspection standoff (1.5 m from pier) for standalone GUI preview -->
+    <model name="bluerov2_camera_preview_pod">
+      <static>true</static>
+      <pose>0.95 0.0 -3.65 0 0 0</pose>
+      <link name="camera_link">
+        <visual name="pod_visual">
+          <geometry><box><size>0.32 0.24 0.18</size></box></geometry>
+          <material><ambient>0.1 0.35 0.75 1</ambient><diffuse>0.15 0.45 0.85 1</diffuse></material>
+        </visual>
+        <sensor name="camera_sensor" type="camera">
+          <pose>0.24 0 0.115842 0 0 0</pose>
+          <topic>/bluerov2/camera/image</topic>
+          <update_rate>20</update_rate>
+          <always_on>1</always_on>
+          <camera>
+            <horizontal_fov>1.5708</horizontal_fov>
+            <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+            <clip><near>0.10</near><far>20.0</far></clip>
+          </camera>
+        </sensor>
+      </link>
+    </model>
   </world>
 </sdf>
