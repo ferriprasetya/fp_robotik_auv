@@ -32,6 +32,11 @@ evaluation/bags/
 evaluation/results/*.png
 evaluation/results/*.csv
 
+# Large oceanographic NetCDF datasets
+*.nc
+*.nc4
+data fisika/
+
 # IDE & OS
 .vscode/
 .idea/

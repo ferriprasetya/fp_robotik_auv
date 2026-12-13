@@ -1,0 +1,4 @@
+# Local auto-captured Gazebo datasets and temporary archives
+dataset/
+*.zip
+*.tar.gz
