@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -128,8 +129,24 @@ def train_worker2_sac_s101(
     if resume_relpath:
         train_cmd.extend(["--resume", str(vol_dir / resume_relpath)])
 
-    _run_cmd(train_cmd, cwd=str(rl_dir))
-    volume.commit()
+    # Periodic volume commit every 120s so checkpoints/logs survive interruptions
+    stop_commit = threading.Event()
+
+    def _periodic_commit() -> None:
+        while not stop_commit.wait(120.0):
+            try:
+                volume.commit()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Modal] Periodic volume.commit() warning: {exc}", flush=True)
+
+    commit_thread = threading.Thread(target=_periodic_commit, daemon=True)
+    commit_thread.start()
+    try:
+        _run_cmd(train_cmd, cwd=str(rl_dir))
+    finally:
+        stop_commit.set()
+        commit_thread.join(timeout=5.0)
+        volume.commit()
 
     ckpt_dir = vol_dir / "checkpoints" / RUN_NAME
     best_model = ckpt_dir / "best_model.zip"
@@ -228,7 +245,24 @@ def main(
     n_envs: int = 20,
     eval_episodes: int = 30,
     resume_relpath: str = "",
+    wait: bool = False,
 ) -> None:
+    if not wait:
+        call = train_worker2_sac_s101.spawn(
+            total_timesteps=total_timesteps,
+            n_envs=n_envs,
+            eval_episodes=eval_episodes,
+            resume_relpath=resume_relpath,
+        )
+        print(f"[Modal] Spawned detached job: {call.object_id}")
+        print(
+            "[Modal] CLI will now exit cleanly while H100 continues running in the cloud.\n"
+            f"        Download ONNX when done:\n"
+            f"          modal volume get {VOLUME_NAME} models/inspect_policy_s101.onnx "
+            f"ros2_ws/src/auv_autonomy/models/inspect_policy_s101.onnx"
+        )
+        return
+
     res = train_worker2_sac_s101.remote(
         total_timesteps=total_timesteps,
         n_envs=n_envs,
