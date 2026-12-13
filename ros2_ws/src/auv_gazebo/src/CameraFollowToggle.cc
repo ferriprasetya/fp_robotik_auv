@@ -6,6 +6,9 @@
 
 #include <gz/common/Console.hh>
 #include <gz/msgs/boolean.pb.h>
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+#include <gz/msgs/cameratrack.pb.h>
+#endif
 #include <gz/msgs/gui_camera.pb.h>
 #include <gz/plugin/Register.hh>
 
@@ -83,6 +86,11 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
     }
   }
 
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+  // Harmonic animates each move_to/pose request. Use its render-side tracker
+  // for continuous following and reserve move_to/pose for the reset.
+  this->trackPublisher_ = this->node_.Advertise<gz::msgs::CameraTrack>("/gui/track");
+#else
   const std::string poseTopic = "/world/" + this->worldName_ + "/dynamic_pose/info";
   if (!this->node_.Subscribe(poseTopic, &CameraFollowToggle::OnDynamicPose, this)) {
     gzerr << "CameraFollowToggle: Failed to subscribe to " << poseTopic << std::endl;
@@ -90,6 +98,7 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
     gzmsg << "CameraFollowToggle: Subscribed to " << poseTopic
           << " for target '" << this->targetName_ << "'." << std::endl;
   }
+#endif
 }
 
 void CameraFollowToggle::OnDynamicPose(const gz::msgs::Pose_V &_msg)
@@ -115,6 +124,12 @@ bool CameraFollowToggle::Following() const
 
 void CameraFollowToggle::toggleFollow()
 {
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+  if (!this->trackPublisher_.HasConnections()) {
+    gzwarn << "CameraFollowToggle: Gazebo camera tracker is not ready." << std::endl;
+    return;
+  }
+#endif
   this->following_ = !this->following_;
   if (this->following_) {
     this->EnableThirdPersonFollow();
@@ -126,9 +141,22 @@ void CameraFollowToggle::toggleFollow()
 
 void CameraFollowToggle::EnableThirdPersonFollow()
 {
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+  gz::msgs::CameraTrack track;
+  track.set_track_mode(gz::msgs::CameraTrack::FOLLOW);
+  track.mutable_follow_target()->set_name(this->targetName_);
+  auto *offset = track.mutable_follow_offset();
+  offset->set_x(this->followOffset_.X());
+  offset->set_y(this->followOffset_.Y());
+  offset->set_z(this->followOffset_.Z());
+  track.set_follow_pgain(this->followPgain_);
+  track.set_track_pgain(this->followPgain_);
+  this->trackPublisher_.Publish(track);
+#else
   this->firstFollowTick_ = true;
   this->UpdateFollowCamera();
   this->followTimer_.start();
+#endif
   gzmsg << "CameraFollowToggle: Following '" << this->targetName_
         << "' in 3rd-person view." << std::endl;
 }
@@ -172,7 +200,13 @@ void CameraFollowToggle::UpdateFollowCamera()
 
 void CameraFollowToggle::ResetToDefaultView()
 {
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+  gz::msgs::CameraTrack track;
+  track.set_track_mode(gz::msgs::CameraTrack::NONE);
+  this->trackPublisher_.Publish(track);
+#else
   this->followTimer_.stop();
+#endif
   this->SendCameraPose(this->defaultCameraPose_);
   gzmsg << "CameraFollowToggle: Reset 3D View to default camera pose." << std::endl;
 }

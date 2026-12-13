@@ -9,6 +9,7 @@ Run TensorBoard with:
 """
 
 import argparse
+from math import isfinite
 from pathlib import Path
 import sys
 from typing import Any, Callable, Dict, Optional
@@ -65,11 +66,13 @@ def build_model(
     seed: int,
     device: str,
     resume_path: Optional[str] = None,
+    resume_learning_rate: Optional[float] = None,
 ):
     """Instantiate or resume SB3 SAC or PPO model from YAML config."""
     if resume_path:
         cls = SAC if algo == 'sac' else PPO
-        model = cls.load(resume_path, env=env, device=device)
+        overrides = {} if resume_learning_rate is None else {'learning_rate': resume_learning_rate}
+        model = cls.load(resume_path, env=env, device=device, **overrides)
         model.tensorboard_log = str(tb_dir)
         return model
 
@@ -160,8 +163,15 @@ def main() -> None:
     )
     parser.add_argument('--run-tag', type=str, default=None, help='Optional suffix tag for run_name')
     parser.add_argument('--resume', type=str, default=None, help='Path to SB3 .zip checkpoint to resume')
+    parser.add_argument(
+        '--resume-learning-rate', type=float, default=None,
+        help='Override the learning rate stored in the resumed checkpoint',
+    )
     parser.add_argument('--wandb', action='store_true', help='Enable W&B tracking')
     args = parser.parse_args()
+    if args.resume_learning_rate is not None:
+        if not args.resume or not isfinite(args.resume_learning_rate) or args.resume_learning_rate <= 0:
+            parser.error('--resume-learning-rate requires --resume and a positive finite rate')
 
     with open(args.config, 'r', encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
@@ -204,6 +214,8 @@ def main() -> None:
         'n_envs': args.n_envs,
         'run_tag': tag,
     }
+    if args.resume_learning_rate is not None:
+        resolved_cfg['hyperparams'] = {**cfg['hyperparams'], 'learning_rate': args.resume_learning_rate}
     with open(ckpt_dir / 'run_config.yaml', 'w', encoding='utf-8') as f:
         yaml.safe_dump(resolved_cfg, f, sort_keys=False)
 
@@ -259,7 +271,10 @@ def main() -> None:
         callbacks.append(WandbCallback(verbose=1))
 
     device = 'cpu' if (args.device == 'auto' and algo == 'ppo') else args.device
-    model = build_model(algo, train_env, cfg, tb_dir, seed, device, resume_path=args.resume)
+    model = build_model(
+        algo, train_env, cfg, tb_dir, seed, device,
+        resume_path=args.resume, resume_learning_rate=args.resume_learning_rate,
+    )
     obs_dim = train_env.observation_space.shape[0]
     print(
         f"[Train] run={run_name} | algo={algo.upper()} | obs_dim={obs_dim} | "

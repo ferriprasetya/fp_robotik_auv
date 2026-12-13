@@ -41,6 +41,9 @@ private:
   void ResetToDefaultView();
 
   gz::transport::Node node_;
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+  gz::transport::Node::Publisher trackPublisher_;
+#endif
   QTimer followTimer_;
   std::mutex poseMutex_;
   gz::math::Pose3d latestRobotPose_;

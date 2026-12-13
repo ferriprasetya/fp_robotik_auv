@@ -1,20 +1,81 @@
-"""RL Policy Inference Node (PIC: Anggota 7).
+"""Run the seed-202 ONNX policies and publish a body-frame wrench."""
 
-Runs ONNX Runtime inference on models/inspect_policy.onnx to map
-24-dim /rl/observation -> 4-dim action -> /cmd_wrench.
-"""
+from pathlib import Path
 
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import WrenchStamped
+import numpy as np
+import onnxruntime as ort
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Float32MultiArray
+import yaml
 
 
 class RlPolicyNode(Node):
-    def __init__(self) -> None:
+    def __init__(self):
         super().__init__('rl_policy_node')
-        self.get_logger().info('rl_policy_node initialized (stub)')
+        models = Path(get_package_share_directory('auv_autonomy')) / 'models'
+        primary = self.declare_parameter('model_path', str(models / 'inspect_policy_s202.onnx')).value
+        fallback = self.declare_parameter(
+            'fallback_path', str(models / 'inspect_policy_s202_fallback.onnx')
+        ).value
+        self.switch_seconds = self.declare_parameter('switch_seconds', 40.0).value
+        self.episode_seconds = self.declare_parameter('episode_seconds', 60.0).value
+        contract = self.declare_parameter('contract_path', '').value
+        limits = yaml.safe_load(Path(contract).read_text())['actuation']['wrench_limits']
+        self.limits = np.array([limits[key] for key in ('fx_max', 'fy_max', 'fz_max', 'tau_psi_max')])
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        self.sessions = [
+            ort.InferenceSession(path, sess_options=options, providers=['CPUExecutionProvider'])
+            for path in (primary, fallback)
+        ]
+        self.started = None
+        self.received = None
+        self.switched = False
+        self.publisher = self.create_publisher(WrenchStamped, '/cmd_wrench', 10)
+        self.create_subscription(Float32MultiArray, '/rl/observation', self.on_observation, 10)
+        self.create_timer(0.1, self.stop_if_stale)
+        self.get_logger().info(f'Loaded seed-202 policies: {primary}, {fallback}')
+
+    def publish(self, wrench, now):
+        message = WrenchStamped()
+        message.header.frame_id = 'base_link'
+        message.header.stamp = now.to_msg()
+        message.wrench.force.x, message.wrench.force.y, message.wrench.force.z = map(float, wrench[:3])
+        message.wrench.torque.z = float(wrench[3])
+        self.publisher.publish(message)
+
+    def stop_if_stale(self):
+        now = self.get_clock().now()
+        if self.received is None or (now - self.received).nanoseconds > 500_000_000:
+            self.publish([0.0] * 4, now)
+
+    def on_observation(self, message):
+        observation = np.asarray(message.data, dtype=np.float32)
+        if observation.shape != (40,) or not np.isfinite(observation).all():
+            return
+        now = self.get_clock().now()
+        if self.started is None or now < self.started:
+            self.started = now
+            self.switched = False
+            self.get_logger().info('Received 40-element observation; starting primary policy')
+        self.received = now
+        elapsed = (now - self.started).nanoseconds / 1e9
+        if elapsed >= self.episode_seconds:
+            self.publish([0.0] * 4, now)
+            return
+        use_fallback = elapsed >= self.switch_seconds
+        if use_fallback and not self.switched:
+            self.switched = True
+            self.get_logger().info('Switching to fallback policy')
+        policy = self.sessions[int(use_fallback)]
+        action = policy.run(None, {policy.get_inputs()[0].name: observation[None, :]})[0][0]
+        self.publish(np.clip(action, -1, 1) * self.limits, now)
 
 
-def main(args=None) -> None:
+def main(args=None):
     rclpy.init(args=args)
     node = RlPolicyNode()
     try:
@@ -23,9 +84,4 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
-if __name__ == '__main__':
-    main()
-
+        rclpy.try_shutdown()

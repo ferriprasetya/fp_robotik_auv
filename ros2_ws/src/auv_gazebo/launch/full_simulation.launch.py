@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shlex
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -24,6 +25,7 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def _resolve_contract_path(explicit_path: str) -> str:
@@ -58,6 +60,7 @@ def launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration("headless").perform(context)
     camera_preview = LaunchConfiguration("camera_preview").perform(context)
     use_sim_time = LaunchConfiguration("use_sim_time").perform(context)
+    use_rl = LaunchConfiguration("controller").perform(context) == "rl"
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context)
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context)
     marine_life = LaunchConfiguration("marine_life").perform(context)
@@ -112,10 +115,27 @@ def launch_setup(context, *args, **kwargs):
         ),
         launch_arguments={
             "use_sim_time": use_sim_time,
+            "enable_pid": "false" if use_rl else "true",
         }.items(),
     )
 
     delayed_actions = [lowlevel_launch, perception_launch]
+    if use_rl:
+        python = LaunchConfiguration("rl_python").perform(context)
+        delayed_actions.extend([
+            Node(
+                package="auv_autonomy", executable="sensor_processor_node", output="screen",
+                parameters=[{"use_sim_time": use_sim_time.lower() == "true"}],
+            ),
+            Node(
+                package="auv_autonomy", executable="rl_policy_node", output="screen",
+                prefix=shlex.quote(python) if python else None,
+                parameters=[{
+                    "use_sim_time": use_sim_time.lower() == "true",
+                    "contract_path": contract_path,
+                }],
+            ),
+        ])
 
     if publish_target_pose:
         target_msg = (
@@ -164,6 +184,11 @@ def generate_launch_description() -> LaunchDescription:
             description="Show top-right front-camera POV box in Gazebo GUI.",
         ),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("controller", default_value="pid", choices=["pid", "rl"]),
+        DeclareLaunchArgument(
+            "rl_python", default_value="",
+            description="Optional Python interpreter with ONNX Runtime for the RL policy node.",
+        ),
         DeclareLaunchArgument(
             "offshore_physics",
             default_value="true",
