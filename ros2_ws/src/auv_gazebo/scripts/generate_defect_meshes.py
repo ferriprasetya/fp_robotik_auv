@@ -43,36 +43,6 @@ class ObjMesh:
         theta = s / radius
         return (radius * math.cos(theta), radius * math.sin(theta), z)
 
-    def add_crack(self, points: list[tuple[float, float]], width: float, radius: float) -> None:
-        """Create a narrow branching line as a sequence of curved surface quads."""
-        left: list[tuple[float, float]] = []
-        right: list[tuple[float, float]] = []
-        half = width / 2
-        for index, (s, z) in enumerate(points):
-            before = points[max(0, index - 1)]
-            after = points[min(len(points) - 1, index + 1)]
-            ds, dz = after[0] - before[0], after[1] - before[1]
-            length = max(math.hypot(ds, dz), 1e-6)
-            ns, nz = -dz / length, ds / length
-            left.append((s + ns * half, z + nz * half))
-            right.append((s - ns * half, z - nz * half))
-        for index in range(len(points) - 1):
-            self.add_quad_on_surface(
-                left[index], right[index], right[index + 1], left[index + 1], radius
-            )
-
-    def add_quad_on_surface(
-        self,
-        a: tuple[float, float],
-        b: tuple[float, float],
-        c: tuple[float, float],
-        d: tuple[float, float],
-        radius: float,
-    ) -> None:
-        start = len(self.vertices) + 1
-        self.vertices.extend(self._surface_point(s, z, radius) for s, z in (a, b, c, d))
-        self.faces.extend(((start, start + 1, start + 2), (start, start + 2, start + 3)))
-
     def write(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="\n") as output:
@@ -98,20 +68,6 @@ def write_visual_model(model_name: str, link_name: str, visuals: list[str]) -> N
         '',
     ]
     (ROOT / model_name / "model.sdf").write_text("\n".join(lines), encoding="utf-8")
-
-
-def box_decal(name: str, pose: tuple[float, float, float, float, float],
-              size: tuple[float, float, float], color: tuple[float, float, float]) -> str:
-    x, y, z, roll, yaw = pose
-    sx, sy, sz = size
-    r, g, b = color
-    return (
-        f'      <visual name="{name}"><pose>{x:.5f} {y:.5f} {z:.5f} {roll:.5f} 0 {yaw:.5f}</pose>'
-        f'<geometry><box><size>{sx:.5f} {sy:.5f} {sz:.5f}</size></box></geometry>'
-        f'<material><ambient>{r * 0.55:.3f} {g * 0.55:.3f} {b * 0.55:.3f} 1</ambient>'
-        f'<diffuse>{r:.3f} {g:.3f} {b:.3f} 1</diffuse>'
-        '<specular>0.01 0.01 0.01 1</specular></material></visual>'
-    )
 
 
 def surface_box_decal(name: str, theta: float, radius: float, z: float,
