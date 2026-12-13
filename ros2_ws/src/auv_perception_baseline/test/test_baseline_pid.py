@@ -69,6 +69,7 @@ def test_integral_anti_windup_and_reset() -> None:
     for _ in range(500):
         ctrl.compute_wrench((0.0, 0.0, 0.0), q_id, (5.0, 0.0, 0.0), q_id, dt=0.02)
 
+    assert ctrl._integral[0] == 0.0
     assert np.all(np.abs(ctrl._integral) <= cfg.integral_limit + 1e-9)
     ctrl.reset()
     assert np.allclose(ctrl._integral, 0.0)
@@ -110,10 +111,32 @@ def test_apf_repulsion_pushes_away_from_close_obstacle() -> None:
     assert np.allclose(f_nan, 0.0)
 
 
-@pytest.mark.parametrize('current_y_mps', [0.0, 0.5])
-def test_closed_loop_station_keeping_under_contract_hydrodynamics(current_y_mps: float) -> None:
+def test_pid_yaml_matches_defaults() -> None:
+    path = Path(__file__).resolve().parents[1] / 'config' / 'perception_baseline.yaml'
+    params = yaml.safe_load(path.read_text(encoding='utf-8'))['baseline_pid_node']['ros__parameters']
+    defaults = PidApfConfig()
+    for key in ('kp', 'ki', 'kd', 'integral_limit'):
+        np.testing.assert_allclose(params['pid'][key], getattr(defaults, key))
+
+
+@pytest.mark.parametrize('scenario', [
+    'E1', 'E2', 'E3', 'offshore', 'java_sea_transition',
+    'java_sea_west_monsoon', 'java_sea_east_monsoon',
+])
+def test_closed_loop_station_keeping_under_contract_hydrodynamics(scenario, monkeypatch) -> None:
     if not HYDRO_CONTRACT.exists():
         pytest.skip('contracts/hydrodynamics_params.yaml not found')
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / 'ros2_ws/src/auv_gazebo/scripts'))
+    from current_profile import CurrentProfile
+    from dave_offshore_current import DaveOffshoreCurrentModel
+
+    offshore = scenario not in ('E1', 'E2', 'E3')
+    if offshore:
+        preset = '' if scenario == 'offshore' else scenario
+        model = DaveOffshoreCurrentModel(scenario='E3', seed=1, java_sea_preset=preset)
+    else:
+        model = CurrentProfile(scenario, seed=1)
 
     contract = yaml.safe_load(HYDRO_CONTRACT.read_text(encoding='utf-8'))
     thrusters = sorted(contract['actuation']['thrusters'], key=lambda t: t['id'])
@@ -158,7 +181,9 @@ def test_closed_loop_station_keeping_under_contract_hydrodynamics(current_y_mps:
 
         rot = quat_to_rotation_matrix(*cq)
         v_rel = vel.copy()
-        v_rel[:3] -= rot.T @ np.array([0.0, current_y_mps, 0.0], dtype=np.float64)
+        t = step * dt
+        current = model.vector(t, depth_z_enu=pos[2]) if offshore else model.vector(t)
+        v_rel[:3] -= rot.T @ np.asarray(current)
         drag = d_lin * v_rel + d_quad * np.abs(v_rel) * v_rel
         vel += (mass_inv @ (tam @ thrust - drag)) * dt
         pos += (rot @ vel[:3]) * dt
@@ -168,6 +193,7 @@ def test_closed_loop_station_keeping_under_contract_hydrodynamics(current_y_mps:
             station_errs.append(float(np.linalg.norm(target_pos - pos)))
 
     rmse = float(np.sqrt(np.mean(np.square(station_errs))))
+    assert max(station_errs) < contract['inspection']['station_keep_error_tol']
     assert rmse < 0.10
     assert max_thrust < t_limit
 

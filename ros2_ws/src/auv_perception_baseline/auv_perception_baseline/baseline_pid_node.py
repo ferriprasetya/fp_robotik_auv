@@ -29,16 +29,16 @@ class PidApfConfig:
     """Parameters for 6-DOF body-frame PID and sonar APF obstacle avoidance."""
 
     kp: np.ndarray = field(
-        default_factory=lambda: np.array([36.0, 36.0, 42.0, 2.0, 2.0, 14.0], dtype=np.float64)
+        default_factory=lambda: np.array([75.0, 95.0, 100.0, 2.0, 2.0, 14.0], dtype=np.float64)
     )
     ki: np.ndarray = field(
-        default_factory=lambda: np.array([10.0, 10.0, 10.0, 0.0, 0.0, 2.0], dtype=np.float64)
+        default_factory=lambda: np.array([25.0, 32.0, 34.0, 0.0, 0.0, 2.0], dtype=np.float64)
     )
     kd: np.ndarray = field(
-        default_factory=lambda: np.array([22.0, 22.0, 25.0, 0.8, 0.8, 5.0], dtype=np.float64)
+        default_factory=lambda: np.array([52.0, 68.0, 74.0, 0.8, 0.8, 5.0], dtype=np.float64)
     )
     integral_limit: np.ndarray = field(
-        default_factory=lambda: np.array([3.0, 3.0, 3.0, 0.5, 0.5, 1.5], dtype=np.float64)
+        default_factory=lambda: np.array([1.2, 0.9375, 0.88, 0.5, 0.5, 1.5], dtype=np.float64)
     )
     wrench_limits: np.ndarray = field(
         default_factory=lambda: np.array([80.0, 80.0, 100.0, 15.0, 15.0, 25.0], dtype=np.float64)
@@ -192,7 +192,7 @@ class PidApfController:
 
         error = np.concatenate([pos_err_body, att_err_body])
 
-        self._integral = np.clip(
+        candidate = np.clip(
             self._integral + error * dt_safe,
             -self.cfg.integral_limit,
             self.cfg.integral_limit,
@@ -214,9 +214,13 @@ class PidApfController:
 
         wrench = (
             self.cfg.kp * error
-            + self.cfg.ki * self._integral
+            + self.cfg.ki * candidate
             + self.cfg.kd * derivative
         )
+
+        # Freeze only axes where integration would drive saturation further.
+        blocked = (np.abs(wrench) > self.cfg.wrench_limits) & (wrench * error > 0)
+        self._integral = np.where(blocked, self._integral, candidate)
 
         if self.cfg.apf_enabled and (sonar_points is not None or lidar_points is not None):
             obstacle_chunks = []
@@ -277,10 +281,11 @@ class BaselinePidNode(Node):
         self.declare_parameter('control_rate_hz', 50.0)
         self.declare_parameter('sensor_timeout_sec', 0.5)
 
-        self.declare_parameter('pid.kp', [36.0, 36.0, 42.0, 2.0, 2.0, 14.0])
-        self.declare_parameter('pid.ki', [10.0, 10.0, 10.0, 0.0, 0.0, 2.0])
-        self.declare_parameter('pid.kd', [22.0, 22.0, 25.0, 0.8, 0.8, 5.0])
-        self.declare_parameter('pid.integral_limit', [3.0, 3.0, 3.0, 0.5, 0.5, 1.5])
+        defaults = PidApfConfig()
+        self.declare_parameter('pid.kp', defaults.kp.tolist())
+        self.declare_parameter('pid.ki', defaults.ki.tolist())
+        self.declare_parameter('pid.kd', defaults.kd.tolist())
+        self.declare_parameter('pid.integral_limit', defaults.integral_limit.tolist())
 
         self.declare_parameter('wrench_limits.fx_max', 80.0)
         self.declare_parameter('wrench_limits.fy_max', 80.0)

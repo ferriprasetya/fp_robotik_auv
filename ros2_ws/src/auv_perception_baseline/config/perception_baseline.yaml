@@ -63,11 +63,12 @@ baseline_pid_node:
     # 6-DOF PID gains [x, y, z, roll, pitch, yaw] in body frame
     # Tuned against contracts/hydrodynamics_params.yaml & auv_control_lowlevel TAM
     # (roll/pitch gains kept gentle because thruster_allocator_node runs inner attitude loop)
+    # Keep integral force near 30 N per axis with the higher offshore gains.
     pid:
-      kp: [36.0, 36.0, 42.0, 2.0, 2.0, 14.0]
-      ki: [10.0, 10.0, 10.0, 0.0, 0.0, 2.0]
-      kd: [22.0, 22.0, 25.0, 0.8, 0.8, 5.0]
-      integral_limit: [3.0, 3.0, 3.0, 0.5, 0.5, 1.5]
+      kp: [75.0, 95.0, 100.0, 2.0, 2.0, 14.0]
+      ki: [25.0, 32.0, 34.0, 0.0, 0.0, 2.0]
+      kd: [52.0, 68.0, 74.0, 0.8, 0.8, 5.0]
+      integral_limit: [1.2, 0.9375, 0.88, 0.5, 0.5, 1.5]
 
     # Wrench saturation limits (contracts/hydrodynamics_params.yaml)
     wrench_limits:
