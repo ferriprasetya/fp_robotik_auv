@@ -73,23 +73,6 @@ def quat_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.ndarra
     ], dtype=np.float64)
 
 
-def preprocess_underwater_image(
-    bgr_image: np.ndarray,
-    enable_clahe: bool = True,
-    clip_limit: float = 3.0,
-) -> np.ndarray:
-    """Enhance low-contrast turbid underwater images using LAB-space CLAHE."""
-    if not enable_clahe or bgr_image.size == 0:
-        return bgr_image
-
-    lab = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2LAB)
-    l_chan, a_chan, b_chan = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=float(clip_limit), tileGridSize=(8, 8))
-    l_enhanced = clahe.apply(l_chan)
-    merged = cv2.merge((l_enhanced, a_chan, b_chan))
-    return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
-
-
 def _crop_inspection_roi(
     bgr_image: np.ndarray,
     roi_margin_x: float,

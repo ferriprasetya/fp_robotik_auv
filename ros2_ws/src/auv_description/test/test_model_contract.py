@@ -124,7 +124,7 @@ def test_thruster_geometry_and_plugins(sdf, params):
         plugin.find("joint_name").text: plugin for plugin in plugins
     }
 
-    for thruster_id, position, direction, rpy in EXPECTED_THRUSTERS:
+    for thruster_id, position, direction, _rpy in EXPECTED_THRUSTERS:
         link = _link(model, f"thruster_{thruster_id}")
         pose = _pose_text(link)
         for actual, expected in zip(pose[:3], position):
