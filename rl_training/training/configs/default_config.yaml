@@ -6,13 +6,13 @@ total_timesteps: 1000000
 enable_dr: true # Set false for E4 ablation (without DR)
 
 reward_weights:
-  w1_progress: 1.0
-  w2_heading: 0.5
-  w3_standoff: 0.5
+  w1_progress: 25.0
+  w2_heading: 0.15
+  w3_standoff: 0.15
   w4_action: 0.01
-  w5_proximity: 1.0
-  r_station: 0.5
-  r_collision: 50.0
+  w5_proximity: 0.5
+  r_station: 2.0
+  r_collision: 100.0
 
 hyperparams:
   learning_rate: 3.0e-4
