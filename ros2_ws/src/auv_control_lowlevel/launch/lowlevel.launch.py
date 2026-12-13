@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, TimerAction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -26,4 +26,20 @@ def generate_launch_description():
                          {'stabilize_roll_pitch': ParameterValue(
                              LaunchConfiguration('stabilize_roll_pitch'), value_type=bool)}],
              output='screen'),
+        # ROS 2 Lyrical robot_localization >= 3.11 runs ekf_node as a lifecycle node;
+        # auto-configure/activate it while remaining a no-op on Humble/Jazzy.
+        TimerAction(
+            period=2.0,
+            actions=[
+                ExecuteProcess(
+                    cmd=[
+                        'bash', '-c',
+                        'if ros2 lifecycle get /auv_ekf >/dev/null 2>&1; then '
+                        'ros2 lifecycle set /auv_ekf configure && '
+                        'ros2 lifecycle set /auv_ekf activate; fi',
+                    ],
+                    output='screen',
+                )
+            ],
+        ),
     ])
