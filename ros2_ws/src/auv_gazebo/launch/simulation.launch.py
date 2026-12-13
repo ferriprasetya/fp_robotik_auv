@@ -29,6 +29,9 @@ def launch_setup(context, *args, **kwargs):
     offshore_physics = LaunchConfiguration("offshore_physics").perform(context).lower() in ("true", "1")
     java_sea_preset = LaunchConfiguration("java_sea_preset").perform(context).strip()
     camera_preview = LaunchConfiguration("camera_preview").perform(context).lower() in ("true", "1")
+    marine_life = LaunchConfiguration("marine_life").perform(context).lower() in ("true", "1")
+    marine_life_preset = LaunchConfiguration("marine_life_preset").perform(context).strip()
+    marine_life_seed = int(LaunchConfiguration("marine_life_seed").perform(context))
     log_file = LaunchConfiguration("current_log").perform(context)
     response_log = LaunchConfiguration("response_log").perform(context)
     if log_file.lower() == "auto":
@@ -118,17 +121,31 @@ def launch_setup(context, *args, **kwargs):
             parameters=[{"output_file": response_log}],
         ),
     ]
-    if not headless:
-        actions.extend([
+    gz_service_args = []
+    if marine_life:
+        gz_service_args.extend([
+            "/world/submerged_pier_inspection/create@ros_gz_interfaces/srv/SpawnEntity",
+            "/world/submerged_pier_inspection/remove@ros_gz_interfaces/srv/DeleteEntity",
+            "/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose",
+        ])
+    elif not headless:
+        gz_service_args.append(
+            "/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose"
+        )
+
+    if gz_service_args:
+        actions.append(
             Node(
                 package="ros_gz_bridge",
                 executable="parameter_bridge",
-                name="coast_waves_pose_bridge",
+                name="world_services_bridge",
                 output="screen",
-                arguments=[
-                    "/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose",
-                ],
-            ),
+                arguments=gz_service_args,
+            )
+        )
+
+    if not headless:
+        actions.append(
             Node(
                 package="auv_gazebo",
                 executable="wave_surface_animator.py",
@@ -142,8 +159,27 @@ def launch_setup(context, *args, **kwargs):
                     "orbit_robot": False,
                     "animate_coast_waves": True,
                 }],
-            ),
-        ])
+            )
+        )
+
+    if marine_life:
+        actions.append(
+            Node(
+                package="auv_gazebo",
+                executable="marine_life_manager_node.py",
+                name="marine_life_manager",
+                output="screen",
+                parameters=[{
+                    "use_sim_time": use_sim_time,
+                    "enabled": True,
+                    "preset": marine_life_preset,
+                    "random_seed": marine_life_seed,
+                    "robot_init_x": float(spawn_arguments["spawn_x"]),
+                    "robot_init_y": float(spawn_arguments["spawn_y"]),
+                    "robot_init_z": float(spawn_arguments["spawn_z"]),
+                }],
+            )
+        )
     return actions
 
 
@@ -155,6 +191,9 @@ def generate_launch_description():
         DeclareLaunchArgument("offshore_physics", default_value="false", description="Enable DAVE stratified current, Gauss-Markov turbulence, and 3D orbital waves."),
         DeclareLaunchArgument("java_sea_preset", default_value="", description="Optional Copernicus Java Sea preset (java_sea_transition, java_sea_west_monsoon, java_sea_east_monsoon)."),
         DeclareLaunchArgument("camera_preview", default_value="true", description="Show top-right front-camera POV box in Gazebo GUI."),
+        DeclareLaunchArgument("marine_life", default_value="false", description="Enable randomized dynamic marine life obstacles."),
+        DeclareLaunchArgument("marine_life_preset", default_value="standard", description="Marine life preset: decorative, standard, stress_test, or controlled_encounter."),
+        DeclareLaunchArgument("marine_life_seed", default_value="-1", description="Optional seed override for marine life RNG (-1 uses preset default)."),
         DeclareLaunchArgument("seed", default_value="1", description="Seed for reproducible E3/E4 current profile."),
         DeclareLaunchArgument("trial_id", default_value="trial_001"),
         DeclareLaunchArgument("spawn_x", default_value="0.95"),

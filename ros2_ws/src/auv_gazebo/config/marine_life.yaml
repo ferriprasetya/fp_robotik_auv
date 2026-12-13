@@ -1,0 +1,143 @@
+# Dynamic Marine Life Obstacles Configuration & Presets
+# Used by marine_life_manager_node.py in auv_gazebo.
+
+default_preset: "standard"
+
+world:
+  name: "submerged_pier_inspection"
+  bounds_xy: [-13.5, 13.5]
+  depth_min_z: -7.10      # Safe margin above seabed (-7.85 m)
+  depth_max_z: -0.90      # Safe margin below water surface (0.0 m)
+  park_pose_z: -50.0      # Hidden parking depth for pooled inactive entities
+  static_obstacles:
+    - name: "submerged_pier"
+      x: 3.0
+      y: 0.0
+      radius: 0.55
+      z_min: -7.15
+      z_max: -0.15
+    - name: "steel_pile"
+      x: 5.2
+      y: 2.5
+      radius: 0.35
+      z_min: -7.85
+      z_max: -1.05
+
+species:
+  shark:
+    category: "shark"
+    mesh_uri: "model://marine_life/meshes/shark.glb"
+    base_dims: [2.50, 0.9337, 0.8183]
+    size_axis: 0
+    size_min: 2.0
+    size_max: 3.0
+    speed_min: 0.6
+    speed_max: 1.5
+    max_active: 1
+    weight: 0.08
+  manta_ray:
+    category: "manta_ray"
+    mesh_uri: "model://marine_life/meshes/manta_ray.glb"
+    base_dims: [1.7442, 1.25, 0.1710]
+    size_axis: 1
+    size_min: 1.0
+    size_max: 1.5
+    speed_min: 0.3
+    speed_max: 0.85
+    max_active: 1
+    weight: 0.08
+  medium_fish_1:
+    category: "medium_fish"
+    mesh_uri: "model://marine_life/meshes/medium_fish_1.glb"
+    base_dims: [0.80, 0.1161, 0.2643]
+    size_axis: 0
+    size_min: 0.6
+    size_max: 1.0
+    speed_min: 0.25
+    speed_max: 1.1
+    max_active: 3
+    weight: 0.14
+  medium_fish_2:
+    category: "medium_fish"
+    mesh_uri: "model://marine_life/meshes/medium_fish_2.glb"
+    base_dims: [0.75, 0.0992, 0.4568]
+    size_axis: 0
+    size_min: 0.6
+    size_max: 1.0
+    speed_min: 0.25
+    speed_max: 1.1
+    max_active: 3
+    weight: 0.14
+  small_fish:
+    category: "small_fish"
+    mesh_uri: "model://marine_life/meshes/small_fish.glb"
+    base_dims: [0.30, 0.0373, 0.1562]
+    size_axis: 0
+    size_min: 0.2
+    size_max: 0.4
+    speed_min: 0.15
+    speed_max: 1.0
+    max_active: 8
+    weight: 0.56
+
+presets:
+  decorative:
+    enabled: true
+    random_seed: 42
+    max_active_entities: 5
+    spawn_interval_min: 12.0
+    spawn_interval_max: 28.0
+    initial_active_count: 2
+    enable_swimming_animation: true
+    enable_collision: true
+    encounter_probability: 0.05
+    min_spawn_distance_from_robot: 8.0
+    min_despawn_distance_from_robot: 7.5
+    use_object_pooling: true
+    update_rate_hz: 15.0
+
+  standard:
+    enabled: true
+    random_seed: 42
+    max_active_entities: 13
+    spawn_interval_min: 5.0
+    spawn_interval_max: 20.0
+    initial_active_count: 4
+    enable_swimming_animation: true
+    enable_collision: true
+    encounter_probability: 0.30
+    min_spawn_distance_from_robot: 7.0
+    min_despawn_distance_from_robot: 6.8
+    use_object_pooling: true
+    update_rate_hz: 15.0
+
+  stress_test:
+    enabled: true
+    random_seed: 42
+    max_active_entities: 13
+    spawn_interval_min: 2.0
+    spawn_interval_max: 6.0
+    initial_active_count: 8
+    enable_swimming_animation: true
+    enable_collision: true
+    encounter_probability: 0.75
+    min_spawn_distance_from_robot: 6.5
+    min_despawn_distance_from_robot: 6.5
+    use_object_pooling: true
+    update_rate_hz: 15.0
+
+  controlled_encounter:
+    enabled: true
+    random_seed: 101
+    max_active_entities: 2
+    spawn_interval_min: 4.0
+    spawn_interval_max: 6.0
+    initial_active_count: 1
+    enable_swimming_animation: true
+    enable_collision: true
+    encounter_probability: 1.0
+    min_spawn_distance_from_robot: 3.5
+    min_despawn_distance_from_robot: 6.5
+    use_object_pooling: true
+    update_rate_hz: 15.0
+    controlled_crossing: true

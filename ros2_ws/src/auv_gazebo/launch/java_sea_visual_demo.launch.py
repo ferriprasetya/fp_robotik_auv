@@ -25,6 +25,8 @@ def launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration('headless').perform(context).lower() in ('true', '1')
     camera_preview = LaunchConfiguration('camera_preview').perform(context).lower() in ('true', '1')
     seed = int(LaunchConfiguration('seed').perform(context))
+    marine_life = LaunchConfiguration('marine_life').perform(context).lower() in ('true', '1')
+    marine_life_preset = LaunchConfiguration('marine_life_preset').perform(context).strip()
     world_path = os.path.join(gazebo_share, 'worlds', 'java_sea_offshore.sdf')
 
     gz_cmd = ['gz', 'sim', '-r']
@@ -45,6 +47,8 @@ def launch_setup(context, *args, **kwargs):
             arguments=[
                 '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
                 '/environment/ocean_current@geometry_msgs/msg/Vector3]gz.msgs.Vector3d',
+                '/world/submerged_pier_inspection/create@ros_gz_interfaces/srv/SpawnEntity',
+                '/world/submerged_pier_inspection/remove@ros_gz_interfaces/srv/DeleteEntity',
                 '/world/submerged_pier_inspection/set_pose@ros_gz_interfaces/srv/SetEntityPose',
             ],
         ),
@@ -74,7 +78,24 @@ def launch_setup(context, *args, **kwargs):
                 'seed': seed,
             }],
         ),
-    ]
+    ] + (
+        [
+            Node(
+                package='auv_gazebo',
+                executable='marine_life_manager_node.py',
+                name='marine_life_manager',
+                output='screen',
+                parameters=[{
+                    'use_sim_time': True,
+                    'enabled': True,
+                    'preset': marine_life_preset,
+                    'random_seed': seed,
+                }],
+            )
+        ]
+        if marine_life
+        else []
+    )
 
 
 def generate_launch_description():
@@ -95,5 +116,7 @@ def generate_launch_description():
             description='Show top-right front-camera POV box in Gazebo GUI',
         ),
         DeclareLaunchArgument('seed', default_value='42'),
+        DeclareLaunchArgument('marine_life', default_value='true', description='Enable dynamic marine life obstacles.'),
+        DeclareLaunchArgument('marine_life_preset', default_value='standard', description='decorative, standard, stress_test, or controlled_encounter.'),
         OpaqueFunction(function=launch_setup),
     ])
