@@ -2,8 +2,9 @@
 
 Dokumen ini menjadi kerangka pembagian **training ulang (`inspect_policy`)** secara paralel untuk **6–8 orang** setelah pembaruan lingkungan simulasi:
 1. **Struktur Oil Rig Baru** ([oil_rig.sdf](./ros2_ws/src/auv_gazebo/worlds/oil_rig.sdf) + [rig.obj](./ros2_ws/src/auv_gazebo/models/oil_rig/rig.obj)) — struktur *jacket* 3D kompleks yang menuntut AUV bermanuver di **sela-sela pipa**.
-2. **Kondisi Bawah Laut & Gelombang Laut Baru** *(masih dalam pengerjaan — detail final `TBD`)*.
-3. **Obstacle Dinamis Baru: Ikan yang Berenang** *(masih dalam pengerjaan — detail final `TBD`)*.
+2. **Sensor Baru: LiDAR 3D 360° (`lidar_360_sensor`)** ([bluerov2_heavy.sdf](./ros2_ws/src/auv_description/urdf/bluerov2_heavy.sdf), [ros_gz_bridge.yaml](./ros2_ws/src/auv_gazebo/config/ros_gz_bridge.yaml)) — menyediakan scan 360° horizontal × 16 channel vertikal (`±20°`, range `0.15–12.0 m`) pada topik `/lidar/points` (`PointCloud2`) dan `/scan` (`LaserScan`), melengkapi sonar depan (`5×3`, `6.0 m`) untuk deteksi cacat 3D & penghindaran rintangan 360° (pipa *bracing* & ikan).
+3. **Kondisi Bawah Laut & Gelombang Laut Baru** *(masih dalam pengerjaan — detail final `TBD`)*.
+4. **Obstacle Dinamis Baru: Ikan yang Berenang** *(masih dalam pengerjaan — detail final `TBD`)*.
 
 > **Catatan Status (WIP):** Untuk bagian **bawah laut/gelombang** dan **ikan** yang masih dikerjakan, dokumen ini **tidak mengunci** parameter fisika, bobot reward baru, maupun flag CLI yang belum ada. Bagian yang bergantung pada hasil akhir keduanya ditandai **`TBD`** dan diisi di **Fase 0**. Sebaliknya, analisis geometri **oil rig** di bawah ini mengacu langsung pada mesh aktual `ros2_ws/src/auv_gazebo/models/oil_rig/rig.obj` yang sudah ada di repository.
 
@@ -24,7 +25,7 @@ Dari inspeksi geometri aktual [rig.obj](./ros2_ws/src/auv_gazebo/models/oil_rig/
 ### Konsekuensi Langsung terhadap Training RL
 1. **Navigasi Celah Sempit 3D (*Tight Pipe-Gap Traversal*):** Policy harus belajar masuk/keluar sela-sela pipa (*conductor bay*, *X-bracing*, dan *horizontal beams*) tanpa tersangkut atau menabrak struktur di sisi/atas/bawah.
 2. **Konflik Aturan *Stand-Off* di Sela Pipa:** Pada env lama, reward selalu memaksa jarak `1.5 m` dari satu pilar tunggal. Di dalam celah pipa berjarak `~1.5–1.8 m`, menjaga jarak `1.5 m` dari satu pipa justru bisa mendorong robot menabrak pipa di seberangnya. Perlu evaluasi cara menghitung `distance_to_shaft` / `w3_standoff` dan `w5_proximity` di Fase 0.
-3. **Keterbatasan FoV Sonar Depan:** Sonar saat ini berfokus ke depan (`±60°` azimuth, `±15°` elevation, 15 sektor). Saat melintasi sela-sela pipa, pipa *bracing* bisa berada di samping/atas/bawah di luar FoV sonar depan — ini harus diperhitungkan saat desain skenario training & jalur waypoint.
+3. **Pemanfaatan Sensor LiDAR 360° (Mengatasi Blind-Spot Sonar Depan):** Robot kini sudah dilengkapi **LiDAR 3D 360°** (`/lidar/points`: `360 × 16` ray, range `0.15–12.0 m`, dan `/scan`: 360° 2D `LaserScan`) selain sonar depan (`±60°` azimuth, `±15°` elevation, 15 sektor). Di Gazebo, `defect_detector_node` dan `baseline_pid_node` sudah memakai `/lidar/points` untuk inspeksi anomali permukaan (*crack*/*corrosion*) dan APF 360° menghindari ikan/pipa. Namun **`SubmergedInspectEnv` (env RL offline) dan `sensor_processor_node` (`auv_autonomy`) belum memakai LiDAR 360°** — keduanya masih membaca 15 sektor sonar depan ($O_t[9..23]$). Hal ini harus diselaraskan di Fase 0 agar policy RL juga mendapat persepsi 360° saat melintasi sela-sela pipa *bracing* dan menghindari ikan dari samping/belakang.
 4. **Kombinasi dengan Gelombang Baru & Ikan (`TBD`):** Robot harus tetap stabil di celah pipa meskipun terkena gangguan gelombang/arus baru dan mampu menghindar bila ikan melintas di jalur atau di dekat celah pipa.
 
 ---
@@ -45,8 +46,9 @@ Training paralel oleh 6–8 orang **baru boleh dimulai** setelah lingkungan simu
    * *Keputusan desain di Fase 0:* Menentukan apakah *raycasting* offline memakai aproksimasi segmen silinder/kapsul 3D dari `rig.obj`, *signed distance field* (SDF/voxel), atau *mesh raycast* (harus tetap cukup cepat untuk training RL).
 3. **Integrasi Gelombang/Bawah Laut & Proksi Ikan (`TBD`):**
    * Menyelaraskan gangguan gelombang/arus dan proksi obstacle ikan di `SubmergedInspectEnv` mengikuti hasil final tim simulasi.
-4. **Review Kontrak Observasi, Waypoint & Reward:**
-   * Memutuskan apakah kontrak $O_t \in \mathbb{R}^{24}$ dan $A_t \in [-1, 1]^4$ pada [contracts/topics_contract.md](./contracts/topics_contract.md) tetap dipertahankan atau perlu disesuaikan untuk manuver sela-sela pipa & ikan.
+4. **Integrasi LiDAR 360° & Review Kontrak Observasi, Waypoint, Reward:**
+   * Menambahkan simulasi **raycast LiDAR 360°** (kompresi sektor 360° yang setara dengan `/lidar/points` / `/scan` di `bluerov2_heavy.sdf`) ke dalam `SubmergedInspectEnv` dan menyinkronkannya dengan `sensor_processor_node` (`auv_autonomy`).
+   * Memutuskan di [contracts/topics_contract.md](./contracts/topics_contract.md) apakah kontrak observasi $O_t \in \mathbb{R}^{24}$ (yang saat ini hanya memakai 15 sektor sonar depan pada indeks `9..23`) **diperluas** dengan sektor LiDAR 360° (misalnya 8–16 sektor horizontal + elevasi atas/bawah) atau **tetap** $O_t \in \mathbb{R}^{24}$ dengan `/lidar/points` sebagai *safety shield* APF 360° di layer kontrol.
    * Menyesuaikan fungsi reward *stand-off* (`w3_standoff`) dan *proximity* (`w5_proximity`) agar tidak saling bertentangan saat robot berada di sela-sela pipa.
 5. **Verifikasi & Freeze Versi:**
    * `SubmergedInspectEnv` lulus `check_env()` Stable-Baselines3 dan berjalan stabil di [train.py](./rl_training/training/train.py).
@@ -154,7 +156,7 @@ Pantau `ep_rew_mean`, `ep_len_mean`, dan hasil evaluasi berkala (`eval_logs`). J
    ```
    Pastikan verifikasi ONNX mencetak `[Verify] OK`. Export juga model pembanding (`inspect_policy_nodr.onnx` untuk E4 dan pembanding PPO bila diperlukan).
 3. **Validasi Sim-to-Sim di Gazebo (`oil_rig.sdf`):**
-   * Uji model `.onnx` terbaik di Gazebo (menggunakan laptop RTX) pada jalur inspeksi kaki luar, **jalur masuk sela-sela pipa / bracing oil rig**, serta skenario arus/gelombang dan ikan final.
+   * Uji model `.onnx` terbaik di Gazebo (menggunakan laptop RTX) pada jalur inspeksi kaki luar, **jalur masuk sela-sela pipa / bracing oil rig**, skenario arus/gelombang, ikan final, serta verifikasi konsistensi antara observasi RL dan input **LiDAR 360° (`/lidar/points`, `/scan`)**.
    * Jika ditemukan *Sim-to-Sim gap* (misal tersangkut di *diagonal bracing* atau osilasi akibat gelombang), lakukan penyesuaian env/reward di Fase 0 dan 1 siklus training ulang terfokus.
 
 ---
