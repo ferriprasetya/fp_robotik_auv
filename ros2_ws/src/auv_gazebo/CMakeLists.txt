@@ -13,6 +13,7 @@ install(PROGRAMS
   scripts/measure_sensor_rates.py
   scripts/thruster_surge_probe.py
   scripts/thruster_channel_probe.py
+  scripts/wave_surface_animator.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

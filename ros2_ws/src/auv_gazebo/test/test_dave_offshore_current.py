@@ -76,3 +76,12 @@ def test_java_sea_copernicus_presets_replay_cleanly(preset_name: str) -> None:
     assert any(abs(v[2]) > 0.01 for v in seq1)
     rho = m1.density_at_depth(-3.65)
     assert 1015.0 <= rho <= 1025.0
+
+
+def test_trochoid_wave_elevation_and_gradient_undulate() -> None:
+    waves = OffshoreWaveOrbitalModel(amplitude_m=0.55, period_s=5.5, direction_deg=317.3)
+    etas = [waves.elevation(3.0, 0.0, t * 0.25) for t in range(40)]
+    grads = [waves.surface_gradient(3.0, 0.0, t * 0.25) for t in range(40)]
+    assert max(etas) > 0.2
+    assert min(etas) < -0.2
+    assert any(abs(gx) > 0.02 or abs(gy) > 0.02 for gx, gy in grads)

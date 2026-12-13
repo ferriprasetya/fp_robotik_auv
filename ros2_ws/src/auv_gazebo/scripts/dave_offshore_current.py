@@ -1,8 +1,10 @@
-"""DAVE-inspired offshore ocean current, turbulence, and wave orbital physics.
+"""DAVE + Trochoid (asv_wave_sim-inspired) offshore ocean current & wave physics.
 
-Ports the core physical models from Field-Robotics-Lab/dave (which targets ROS 1 /
-Gazebo Classic) to pure Python for ROS 2 & Gazebo Harmonic, and integrates empirical
-Java Sea metocean profiles from Copernicus Marine Service (GLOBAL_MULTIYEAR_PHY_001_030).
+Combines:
+  1. DAVE GaussMarkovProcess (bounded stochastic turbulence)
+  2. DAVE StratifiedCurrentTable (depth-dependent shear calibrated to Copernicus Java Sea)
+  3. 3-component irregular Trochoid/Gerstner wave field (elevation, slope, and
+     exponentially-decaying 3D subsurface orbital velocity)
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import json
 import math
 from pathlib import Path
 import random
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from current_profile import CurrentProfile
 
@@ -126,45 +128,106 @@ def _interp_1d(z: float, z_desc: Sequence[float], values: Sequence[float]) -> fl
 
 
 class OffshoreWaveOrbitalModel:
-    """Multi-component Airy orbital wave velocity with exponential depth decay."""
+    """3-component irregular Trochoid/Gerstner wave field (asv_wave_sim convention).
+
+    Decomposes mean (amplitude, period, direction) into `number` scaled directional
+    wave components with deep-water dispersion omega^2 = g * k. Provides:
+      - elevation(x, y, t): surface height eta (m)
+      - surface_gradient(x, y, t): (d_eta/dx, d_eta/dy) for visual surface tilt
+      - velocity(t, z_enu, x=0.0, y=0.0): 3D orbital velocity (vx, vy, vz) with e^(k*z) decay
+    """
 
     def __init__(
         self,
         amplitude_m: float = 0.35,
-        period_s: float = 6.5,
+        period_s: float = 5.5,
         direction_deg: float = 90.0,
         gravity: float = 9.81,
+        number: int = 3,
+        scale: float = 1.5,
+        angle_spread_rad: float = 0.4,
+        steepness: float = 1.0,
     ) -> None:
-        dir_rad = math.radians(float(direction_deg))
-        self._components = [
-            (float(amplitude_m), float(period_s), dir_rad, 0.0),
-            (float(amplitude_m) * 0.40, max(float(period_s) * 0.58, 2.0), dir_rad + 0.35, 1.1),
-        ]
         self._gravity = float(gravity)
+        self._components: List[Tuple[float, float, float, float, float, float, float]] = []
 
-    def velocity(self, sim_time_s: float, z_enu: float) -> Tuple[float, float, float]:
-        """Return 3D orbital wave velocity (vx, vy, vz) in world ENU frame."""
+        amp_mean = max(0.0, float(amplitude_m))
+        period_mean = max(float(period_s), 0.5)
+        dir_rad = math.radians(float(direction_deg))
+        mean_dx, mean_dy = math.cos(dir_rad), math.sin(dir_rad)
+
+        omega_mean = 2.0 * math.pi / period_mean
+        k_mean = (omega_mean * omega_mean) / self._gravity
+
+        # Normalize component amplitudes so RMS wave height matches nominal amplitude_m
+        n_comp = max(1, int(number))
+        raw_scales = [float(scale) ** (i - n_comp // 2) for i in range(n_comp)]
+        norm = math.sqrt(sum(s * s for s in raw_scales)) if raw_scales else 1.0
+
+        for i, sf in enumerate(raw_scales):
+            n = i - n_comp // 2
+            a_i = amp_mean * (sf / max(norm, 1e-9))
+            k_i = k_mean / sf
+            omega_i = math.sqrt(self._gravity * k_i)
+            phi_i = 0.7 * i  # deterministic phase offset between components
+            q_i = min(1.0, float(steepness) / max(a_i * k_i * n_comp, 1e-9)) if a_i > 1e-12 else 0.0
+
+            ca = math.cos(n * float(angle_spread_rad))
+            sa = math.sin(n * float(angle_spread_rad))
+            dx_i = ca * mean_dx - sa * mean_dy
+            dy_i = sa * mean_dx + ca * mean_dy
+            self._components.append((a_i, k_i, omega_i, phi_i, q_i, dx_i, dy_i))
+
+    def elevation(self, x: float, y: float, sim_time_s: float) -> float:
+        """Compute free-surface wave elevation eta(x, y, t) in meters."""
+        eta = 0.0
+        for a_i, k_i, omega_i, phi_i, _q_i, dx_i, dy_i in self._components:
+            if a_i <= 0.0:
+                continue
+            theta = k_i * (dx_i * x + dy_i * y) - omega_i * float(sim_time_s) + phi_i
+            eta += a_i * math.cos(theta)
+        return eta
+
+    def surface_gradient(self, x: float, y: float, sim_time_s: float) -> Tuple[float, float]:
+        """Compute (d_eta/dx, d_eta/dy) for orienting animated surface strips."""
+        detadx = 0.0
+        detady = 0.0
+        for a_i, k_i, omega_i, phi_i, _q_i, dx_i, dy_i in self._components:
+            if a_i <= 0.0:
+                continue
+            theta = k_i * (dx_i * x + dy_i * y) - omega_i * float(sim_time_s) + phi_i
+            s = -a_i * k_i * math.sin(theta)
+            detadx += s * dx_i
+            detady += s * dy_i
+        return (detadx, detady)
+
+    def velocity(
+        self,
+        sim_time_s: float,
+        z_enu: float,
+        x: float = 0.0,
+        y: float = 0.0,
+    ) -> Tuple[float, float, float]:
+        """Return 3D subsurface orbital wave velocity (vx, vy, vz) in world ENU frame."""
         z_clamped = min(float(z_enu), 0.0)
         vx = 0.0
         vy = 0.0
         vz = 0.0
-        for amp, period, theta, phase in self._components:
-            if amp <= 0.0 or period <= 0.0:
+        for a_i, k_i, omega_i, phi_i, _q_i, dx_i, dy_i in self._components:
+            if a_i <= 0.0:
                 continue
-            omega = 2.0 * math.pi / period
-            wavenumber = (omega * omega) / self._gravity
-            atten = math.exp(wavenumber * z_clamped)
-            arg = omega * float(sim_time_s) + phase
-            u_orb = amp * omega * atten * math.cos(arg)
-            w_orb = amp * omega * atten * math.sin(arg)
-            vx += u_orb * math.cos(theta)
-            vy += u_orb * math.sin(theta)
+            atten = math.exp(k_i * z_clamped)
+            theta = k_i * (dx_i * x + dy_i * y) - omega_i * float(sim_time_s) + phi_i
+            u_orb = a_i * omega_i * atten * math.cos(theta)
+            w_orb = a_i * omega_i * atten * math.sin(theta)
+            vx += u_orb * dx_i
+            vy += u_orb * dy_i
             vz += w_orb
         return (vx, vy, vz)
 
 
 class DaveOffshoreCurrentModel:
-    """Combined DAVE stratified current + Gauss-Markov turbulence + offshore wave orbitals."""
+    """Combined DAVE stratified current + Gauss-Markov turbulence + Trochoid wave field."""
 
     def __init__(
         self,
@@ -176,7 +239,7 @@ class DaveOffshoreCurrentModel:
         min_speed_mps: float = 0.2,
         max_speed_mps: float = 0.6,
         wave_amplitude_m: float = 0.35,
-        wave_period_s: float = 6.5,
+        wave_period_s: float = 5.5,
         turbulence_amp: float = 0.08,
         java_sea_preset: str = '',
         profile_path: Optional[str | Path] = None,
@@ -243,13 +306,19 @@ class DaveOffshoreCurrentModel:
             return float(self.profile_data['domain_randomization']['nominal_density_kg_m3'])
         return 1025.0
 
-    def vector(self, sim_time_s: float, depth_z_enu: float = -3.65) -> Tuple[float, float, float]:
+    def vector(
+        self,
+        sim_time_s: float,
+        depth_z_enu: float = -3.65,
+        x: float = 0.0,
+        y: float = 0.0,
+    ) -> Tuple[float, float, float]:
         """Compute 3D offshore fluid velocity (vx, vy, vz) in world ENU frame."""
         if self.preset_data is not None:
             z_levels = self.preset_data['depth_levels_enu_m']
             bx = _interp_1d(depth_z_enu, z_levels, self.preset_data['uo_mps'])
             by = _interp_1d(depth_z_enu, z_levels, self.preset_data['vo_mps'])
-            depth_scale = 1.0  # Already resolved per depth level in Copernicus profile
+            depth_scale = 1.0
         else:
             assert self.base_profile is not None
             bx, by, _ = self.base_profile.vector(sim_time_s)
@@ -265,7 +334,7 @@ class DaveOffshoreCurrentModel:
         eff_speed = max(0.0, base_speed * depth_scale + dv_turb) if base_speed > 1e-9 else abs(dv_turb) * 0.25
         eff_angle = base_angle + dtheta
 
-        wx, wy, wz = self.waves.velocity(sim_time_s, depth_z_enu)
+        wx, wy, wz = self.waves.velocity(sim_time_s, depth_z_enu, x=x, y=y)
         return (
             eff_speed * math.cos(eff_angle) + wx,
             eff_speed * math.sin(eff_angle) + wy,

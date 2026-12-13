@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Animate the translucent Java Sea wave strips in Gazebo using Trochoid wave physics.
+
+Evaluates OffshoreWaveOrbitalModel.elevation(x, 0, t) and surface_gradient(x, 0, t)
+synchronized with the active Java Sea preset, updating wave_strip_0..8 poses via
+/world/submerged_pier_inspection/set_pose so surface waves visibly undulate in Gazebo GUI.
+"""
+
+from __future__ import annotations
+
+import math
+
+import rclpy
+from rclpy.node import Node
+from ros_gz_interfaces.srv import SetEntityPose
+
+from dave_offshore_current import DaveOffshoreCurrentModel
+
+
+STRIP_X_POSITIONS = (-6.00, -3.75, -1.50, 0.75, 3.00, 5.25, 7.50, 9.75, 12.00)
+
+
+def _rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
+    cr, sr = math.cos(roll * 0.5), math.sin(roll * 0.5)
+    cp, sp = math.cos(pitch * 0.5), math.sin(pitch * 0.5)
+    cy, sy = math.cos(yaw * 0.5), math.sin(yaw * 0.5)
+    return (
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+        cr * cp * cy + sr * sp * sy,
+    )
+
+
+class WaveSurfaceAnimatorNode(Node):
+    def __init__(self) -> None:
+        super().__init__('wave_surface_animator')
+        self.declare_parameter('world_name', 'submerged_pier_inspection')
+        self.declare_parameter('java_sea_preset', 'java_sea_west_monsoon')
+        self.declare_parameter('update_rate_hz', 15.0)
+        self.declare_parameter('seed', 42)
+
+        world_name = str(self.get_parameter('world_name').value)
+        preset = str(self.get_parameter('java_sea_preset').value)
+        rate_hz = max(float(self.get_parameter('update_rate_hz').value), 1.0)
+        seed = int(self.get_parameter('seed').value)
+
+        self.model = DaveOffshoreCurrentModel(java_sea_preset=preset, seed=seed)
+        self.pose_client = self.create_client(
+            SetEntityPose, f'/world/{world_name}/set_pose'
+        )
+        self._start_ns: int | None = None
+        self.create_timer(1.0 / rate_hz, self._on_tick)
+        self.get_logger().info(
+            f'wave_surface_animator ready (preset={preset}, rate={rate_hz:.1f} Hz)'
+        )
+
+    def _on_tick(self) -> None:
+        if not self.pose_client.service_is_ready():
+            return
+
+        now_ns = self.get_clock().now().nanoseconds
+        if self._start_ns is None:
+            self._start_ns = now_ns
+        t_sim = max(0.0, (now_ns - self._start_ns) / 1e9)
+
+        for idx, x_pos in enumerate(STRIP_X_POSITIONS):
+            eta = self.model.waves.elevation(x_pos, 0.0, t_sim)
+            detadx, detady = self.model.waves.surface_gradient(x_pos, 0.0, t_sim)
+            # In ENU, positive pitch tilts +X downward -> pitch = -atan(d_eta/dx)
+            pitch = -math.atan(detadx)
+            roll = math.atan(detady)
+            qx, qy, qz, qw = _rpy_to_quat(roll, pitch, 0.0)
+
+            req = SetEntityPose.Request()
+            req.entity.name = f'wave_strip_{idx}'
+            req.entity.type = 2  # MODEL
+            req.pose.position.x = float(x_pos)
+            req.pose.position.y = 0.0
+            req.pose.position.z = float(eta)
+            req.pose.orientation.x = qx
+            req.pose.orientation.y = qy
+            req.pose.orientation.z = qz
+            req.pose.orientation.w = qw
+            self.pose_client.call_async(req)
+
+
+def main() -> None:
+    rclpy.init()
+    node = WaveSurfaceAnimatorNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

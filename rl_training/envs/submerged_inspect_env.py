@@ -307,16 +307,26 @@ class SubmergedInspectEnv(gym.Env):
         amp, period, theta = self._wave_params
         if amp > 0.0 and period > 0.0:
             t_sim = self._step_count * self.dt
-            z_c = min(z, 0.0)
-            for a_i, p_i, th_i, ph_i in ((amp, period, theta, 0.0), (amp * 0.40, max(period * 0.58, 2.0), theta + 0.35, 1.1)):
-                omega = 2.0 * pi / p_i
-                k = (omega * omega) / self._gravity
-                atten = exp(k * z_c)
-                arg = omega * t_sim + ph_i
-                u_orb = a_i * omega * atten * cos(arg)
-                vx += u_orb * cos(th_i)
-                vy += u_orb * sin(th_i)
-                vz += a_i * omega * atten * sin(arg)
+            x_w, y_w, z_c = float(self._position[0]), float(self._position[1]), min(z, 0.0)
+            # 3-component irregular Trochoid/Gerstner wave decomposition (asv_wave_sim convention)
+            omega_mean = 2.0 * pi / period
+            k_mean = (omega_mean * omega_mean) / self._gravity
+            mean_dx, mean_dy = cos(theta), sin(theta)
+            # Normalized scale factors for scale=1.5, n in (-1, 0, +1) -> norm = sqrt((1/1.5)^2 + 1 + 1.5^2)
+            norm = 1.922093765778466
+            for idx, (n_idx, sf) in enumerate(((-1, 1.0 / 1.5), (0, 1.0), (1, 1.5))):
+                a_i = amp * (sf / norm)
+                k_i = k_mean / sf
+                omega_i = (self._gravity * k_i) ** 0.5
+                ca, sa = cos(n_idx * 0.4), sin(n_idx * 0.4)
+                dx_i = ca * mean_dx - sa * mean_dy
+                dy_i = sa * mean_dx + ca * mean_dy
+                atten = exp(k_i * z_c)
+                arg = k_i * (dx_i * x_w + dy_i * y_w) - omega_i * t_sim + 0.7 * idx
+                u_orb = a_i * omega_i * atten * cos(arg)
+                vx += u_orb * dx_i
+                vy += u_orb * dy_i
+                vz += a_i * omega_i * atten * sin(arg)
 
         self._current_world[0] = vx
         self._current_world[1] = vy
