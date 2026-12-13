@@ -29,20 +29,80 @@ KEEP_OUTS = (
 )
 
 
-def valid_position(x: float, y: float, placed: list[tuple[float, float]]) -> bool:
-    if abs(x) > FLOOR_LIMIT or abs(y) > FLOOR_LIMIT:
-        return False
-    if any(math.hypot(x - ox, y - oy) < radius for ox, oy, radius in KEEP_OUTS):
-        return False
-    return all(math.hypot(x - px, y - py) > 0.48 for px, py in placed)
+SITE_PROFILES = {
+    "submerged_pier": {
+        "coral_count": CORAL_COUNT,
+        "floor_limit": FLOOR_LIMIT,
+        "ground_z": GROUND_Z,
+        "patch_clamp": 10.6,
+        "patch_jitter": 0.9,
+        "sat_radius": (0.85, 1.5),
+        "spread_scale": 1.0,
+        "min_spacing": 0.48,
+        "scale_range": (0.75, 1.8, 1.1),
+        "reef_patches": REEF_PATCHES,
+        "keep_outs": KEEP_OUTS,
+    },
+    "oil_rig": {
+        "coral_count": 200,
+        "floor_limit": 52.0,
+        "ground_z": -40.15,
+        "patch_clamp": 44.0,
+        "patch_jitter": 2.2,
+        "sat_radius": (2.0, 4.0),
+        "spread_scale": 2.5,
+        "min_spacing": 1.0,
+        "scale_range": (1.2, 2.8, 1.8),
+        "reef_patches": (
+            (-24.0, -22.0), (-24.0, -4.0), (-24.0, 14.0),
+            (-8.0, -24.0), (-6.0, 0.0), (-8.0, 24.0),
+            (8.0, -24.0), (6.0, -4.0), (10.0, 26.0),
+            (24.0, -20.0), (24.0, 2.0), (24.0, 20.0),
+        ),
+        "keep_outs": (
+            (-17.5, -31.5, 3.0), (-17.5, -9.0, 3.0), (-17.5, 9.0, 3.0), (-17.5, 31.5, 3.0),
+            (17.5, -31.5, 3.0), (17.5, -9.0, 3.0), (17.5, 9.0, 3.0), (17.5, 31.5, 3.0),
+            (6.0, 19.0, 6.0),  # conductor pipe bay
+        ),
+    },
+}
 
 
-def coral_models(seed: int) -> str:
+def valid_position(
+    x: float,
+    y: float,
+    placed: list[tuple[float, float]],
+    *,
+    floor_limit: float = FLOOR_LIMIT,
+    keep_outs: tuple[tuple[float, float, float], ...] = KEEP_OUTS,
+    min_spacing: float = 0.48,
+) -> bool:
+    if abs(x) > floor_limit or abs(y) > floor_limit:
+        return False
+    if any(math.hypot(x - ox, y - oy) < radius for ox, oy, radius in keep_outs):
+        return False
+    return all(math.hypot(x - px, y - py) > min_spacing for px, py in placed)
+
+
+def coral_models(seed: int, site: str = "submerged_pier") -> str:
+    profile = SITE_PROFILES[site]
+    coral_count: int = profile["coral_count"]
+    floor_limit: float = profile["floor_limit"]
+    ground_z: float = profile["ground_z"]
+    patch_clamp: float = profile["patch_clamp"]
+    patch_jitter: float = profile["patch_jitter"]
+    sat_lo, sat_hi = profile["sat_radius"]
+    spread_scale: float = profile["spread_scale"]
+    min_spacing: float = profile["min_spacing"]
+    scale_lo, scale_hi, scale_mode = profile["scale_range"]
+    reef_patches = profile["reef_patches"]
+    keep_outs = profile["keep_outs"]
+
     rng = random.Random(seed)
     placed: list[tuple[float, float]] = []
     models: list[str] = []
-    patch_count, remainder = divmod(CORAL_COUNT, len(REEF_PATCHES))
-    counts = [patch_count] * len(REEF_PATCHES)
+    patch_count, remainder = divmod(coral_count, len(reef_patches))
+    counts = [patch_count] * len(reef_patches)
     for patch_index in rng.sample(range(len(counts)), remainder):
         counts[patch_index] += 1
     # Let a few patches grow larger and a few stay sparse while preserving the total.
@@ -53,14 +113,14 @@ def coral_models(seed: int) -> str:
             counts[donor] -= 1
             counts[receiver] += 1
 
-    for patch_index, ((anchor_x, anchor_y), count) in enumerate(zip(REEF_PATCHES, counts)):
-        center_x = min(10.6, max(-10.6, anchor_x + rng.gauss(0.0, 0.9)))
-        center_y = min(10.6, max(-10.6, anchor_y + rng.gauss(0.0, 0.9)))
+    for patch_index, ((anchor_x, anchor_y), count) in enumerate(zip(reef_patches, counts)):
+        center_x = min(patch_clamp, max(-patch_clamp, anchor_x + rng.gauss(0.0, patch_jitter)))
+        center_y = min(patch_clamp, max(-patch_clamp, anchor_y + rng.gauss(0.0, patch_jitter)))
         dominant_family, secondary_family = rng.sample(CORAL_FAMILIES, 2)
         satellite_centers = []
         for _ in range(2):
             angle = rng.uniform(-math.pi, math.pi)
-            radius = rng.uniform(0.85, 1.5)
+            radius = rng.uniform(sat_lo, sat_hi)
             satellite_centers.append((center_x + math.cos(angle) * radius,
                                       center_y + math.sin(angle) * radius))
 
@@ -68,22 +128,25 @@ def coral_models(seed: int) -> str:
             # A dense colony core, two smaller satellites, and a few edge colonies.
             roll = rng.random()
             if roll < 0.56:
-                cx, cy, spread = center_x, center_y, 0.47
+                cx, cy, spread = center_x, center_y, 0.47 * spread_scale
             elif roll < 0.76:
                 cx, cy = satellite_centers[0]
-                spread = 0.34
+                spread = 0.34 * spread_scale
             elif roll < 0.94:
                 cx, cy = satellite_centers[1]
-                spread = 0.34
+                spread = 0.34 * spread_scale
             else:
-                cx, cy, spread = center_x, center_y, 1.1
+                cx, cy, spread = center_x, center_y, 1.1 * spread_scale
 
             candidate = None
-            for current_spread in (spread, spread * 1.5, 0.8, 1.2):
+            for current_spread in (spread, spread * 1.5, 0.8 * spread_scale, 1.2 * spread_scale):
                 for _ in range(120):
                     x = rng.gauss(cx, current_spread)
                     y = rng.gauss(cy, current_spread)
-                    if valid_position(x, y, placed):
+                    if valid_position(
+                        x, y, placed,
+                        floor_limit=floor_limit, keep_outs=keep_outs, min_spacing=min_spacing,
+                    ):
                         candidate = (x, y)
                         break
                 if candidate is not None:
@@ -101,13 +164,13 @@ def coral_models(seed: int) -> str:
             else:
                 family = rng.choice(CORAL_FAMILIES)
             asset_index = rng.choice(family)
-            scale = rng.triangular(0.75, 1.8, 1.1)
+            scale = rng.triangular(scale_lo, scale_hi, scale_mode)
             yaw = rng.uniform(-math.pi, math.pi)
             name = f"soft_coral_{len(models) + 1:03d}"
             models.append(
                 f'''    <model name="{name}">
       <static>true</static>
-      <pose>{x:.3f} {y:.3f} {GROUND_Z:.3f} 0 0 {yaw:.3f}</pose>
+      <pose>{x:.3f} {y:.3f} {ground_z:.3f} 0 0 {yaw:.3f}</pose>
       <link name="coral">
         <visual name="coral_visual">
           <geometry><mesh><uri>model://soft_coral_set/meshes/coral_{asset_index:02d}.glb</uri><scale>{scale:.3f} {scale:.3f} {scale:.3f}</scale></mesh></geometry>
@@ -115,15 +178,16 @@ def coral_models(seed: int) -> str:
       </link>
     </model>'''
             )
-    if len(models) != CORAL_COUNT:
-        raise RuntimeError(f"Placed only {len(models)} of {CORAL_COUNT} coral models")
-    return f"    <!-- Random coral build seed: {seed} -->\n" + "\n".join(models)
+    if len(models) != coral_count:
+        raise RuntimeError(f"Placed only {len(models)} of {coral_count} coral models")
+    return f"    <!-- Random coral build seed: {seed} (site={site}) -->\n" + "\n".join(models)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--site", choices=sorted(SITE_PROFILES.keys()), default="submerged_pier")
     parser.add_argument("--seed", type=int, help="Use a repeatable coral layout")
     args = parser.parse_args()
 
@@ -132,10 +196,10 @@ def main() -> None:
     marker = "<!-- GENERATED_CORAL_MODELS -->"
     if source.count(marker) != 1:
         raise ValueError(f"Expected exactly one {marker!r} marker in {args.source}")
-    result = source.replace(marker, coral_models(seed))
+    result = source.replace(marker, coral_models(seed, site=args.site))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(result, encoding="utf-8", newline="\n")
-    print(f"Generated {CORAL_COUNT} coral instances (seed={seed}) at {args.output}")
+    print(f"Generated {SITE_PROFILES[args.site]['coral_count']} coral instances (site={args.site}, seed={seed}) at {args.output}")
 
 
 if __name__ == "__main__":

@@ -9,14 +9,21 @@ find_package(ament_cmake REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(GENERATED_WORLD_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/worlds")
-set(GENERATED_WORLD "${GENERATED_WORLD_DIR}/submerged_pier.sdf")
+set(GENERATED_PIER_WORLD "${GENERATED_WORLD_DIR}/submerged_pier.sdf")
+set(GENERATED_RIG_WORLD "${GENERATED_WORLD_DIR}/oil_rig.sdf")
 add_custom_target(generate_coral_world ALL
   COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_coral_environment.py"
     --source "${CMAKE_CURRENT_SOURCE_DIR}/worlds/submerged_pier.sdf"
-    --output "${GENERATED_WORLD}"
-  BYPRODUCTS "${GENERATED_WORLD}"
-  COMMENT "Generating a random seabed coral layout"
+    --output "${GENERATED_PIER_WORLD}"
+    --site submerged_pier
+  COMMAND ${Python3_EXECUTABLE}
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_coral_environment.py"
+    --source "${CMAKE_CURRENT_SOURCE_DIR}/worlds/oil_rig.sdf"
+    --output "${GENERATED_RIG_WORLD}"
+    --site oil_rig
+  BYPRODUCTS "${GENERATED_PIER_WORLD}" "${GENERATED_RIG_WORLD}"
+  COMMENT "Generating randomized seabed coral layouts for submerged_pier and oil_rig"
   VERBATIM
 )
 
@@ -100,8 +107,9 @@ install(DIRECTORY
 
 install(DIRECTORY worlds/ DESTINATION share/${PROJECT_NAME}/worlds
   PATTERN "submerged_pier.sdf" EXCLUDE
+  PATTERN "oil_rig.sdf" EXCLUDE
 )
-install(FILES "${GENERATED_WORLD}" DESTINATION share/${PROJECT_NAME}/worlds)
+install(FILES "${GENERATED_PIER_WORLD}" "${GENERATED_RIG_WORLD}" DESTINATION share/${PROJECT_NAME}/worlds)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
