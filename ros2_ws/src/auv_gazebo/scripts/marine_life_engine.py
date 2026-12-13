@@ -59,6 +59,7 @@ class MarineLifeConfig:
     controlled_crossing: bool = False
     site_mode: str = "submerged_pier"  # "submerged_pier" or "oil_rig"
     exterior_route_probability: float = 0.0
+    inspection_route_clearance: float = 0.0
     visible_species: Tuple[str, ...] = ()
     world_name: str = "submerged_pier_inspection"
     bounds_xy: Tuple[float, float] = (-13.5, 13.5)
@@ -191,6 +192,7 @@ def load_marine_life_config(
         controlled_crossing=bool(p_cfg.get("controlled_crossing", False)),
         site_mode=site_mode,
         exterior_route_probability=float(p_cfg.get("exterior_route_probability", 0.0)),
+        inspection_route_clearance=float(p_cfg.get("inspection_route_clearance", 0.0)),
         visible_species=tuple(p_cfg.get("visible_species", ())),
         world_name=str(world_cfg.get("name", "submerged_pier_inspection")),
         bounds_xy=(float(bounds[0]), float(bounds[1])),
@@ -485,6 +487,7 @@ class MarineLifeEngine:
         z_hi = min(self.cfg.depth_max_z - 0.5, -2.5 if spec.category != "whale" else -6.0)
         # Open gaps between rig columns along X (between -14 and +14) and Y (-16, +3, +20)
         transverse_y_gaps = (-16.0, 3.0, 20.0)
+        inspection_center = np.array([-16.0, -9.0])
 
         exterior_probability = self.cfg.exterior_route_probability
         visible = spec.name in self.cfg.visible_species
@@ -496,7 +499,7 @@ class MarineLifeEngine:
                 route = self.rng.choice(["corridor_y", "gap_x", "near_robot"], p=[0.40, 0.35, 0.25])
             if visible:
                 # Parallel to the west legs (x=-14), outside the inspection corridor.
-                x, z, direction = (-22.0, -5.0, 1) if spec.name == "shark" else (-23.0, -4.0, -1)
+                x, z, direction = (-26.0, -5.0, 1) if spec.name == "shark" else (-27.0, -4.0, -1)
                 if attempt % 2:
                     direction *= -1
                 start = np.array([x, -9.0 - direction * 9.0, z])
@@ -556,6 +559,11 @@ class MarineLifeEngine:
             spline = np.array([self._push_point_clear(p, clearance) for p in spline])
             if float(np.max(np.linalg.norm(np.diff(spline, axis=0), axis=1))) > 1.5:
                 continue
+            if self.cfg.inspection_route_clearance > 0:
+                # Include the animal's clearance and check the entire path, not just its start.
+                minimum = self.cfg.inspection_route_clearance + clearance
+                if np.any(np.linalg.norm(spline[:, :2] - inspection_center, axis=1) < minimum):
+                    continue
             return spline
 
         return None
