@@ -58,6 +58,8 @@ class MarineLifeConfig:
     update_rate_hz: float = 15.0
     controlled_crossing: bool = False
     site_mode: str = "submerged_pier"  # "submerged_pier" or "oil_rig"
+    exterior_route_probability: float = 0.0
+    visible_species: Tuple[str, ...] = ()
     world_name: str = "submerged_pier_inspection"
     bounds_xy: Tuple[float, float] = (-13.5, 13.5)
     depth_min_z: float = -7.10
@@ -114,6 +116,9 @@ def load_marine_life_config(
         )
 
     p_cfg = dict(presets[preset_name])
+    site_mode = (overrides or {}).get("site_mode") or p_cfg.get("site_mode", "submerged_pier")
+    if site_mode == "oil_rig":
+        p_cfg.update(p_cfg.get("oil_rig", {}))
     if overrides:
         for k, v in overrides.items():
             if v is not None:
@@ -185,6 +190,8 @@ def load_marine_life_config(
         update_rate_hz=float(p_cfg.get("update_rate_hz", 15.0)),
         controlled_crossing=bool(p_cfg.get("controlled_crossing", False)),
         site_mode=site_mode,
+        exterior_route_probability=float(p_cfg.get("exterior_route_probability", 0.0)),
+        visible_species=tuple(p_cfg.get("visible_species", ())),
         world_name=str(world_cfg.get("name", "submerged_pier_inspection")),
         bounds_xy=(float(bounds[0]), float(bounds[1])),
         depth_min_z=depth_min_z,
@@ -335,9 +342,16 @@ class MarineLifeEngine:
         return pt
 
     def _choose_species(self) -> Optional[SpeciesSpec]:
+        for name in self.cfg.visible_species:
+            spec = self.cfg.species.get(name)
+            if spec is not None and self._category_active_count(spec.category) == 0:
+                return spec
+
         candidates: List[SpeciesSpec] = []
         weights: List[float] = []
         for spec in self.cfg.species.values():
+            if spec.name in self.cfg.visible_species:
+                continue
             if self._category_active_count(spec.category) < spec.max_active:
                 candidates.append(spec)
                 weights.append(spec.weight)
@@ -466,15 +480,37 @@ class MarineLifeEngine:
         robot_pos: np.ndarray,
         clearance: float,
     ) -> Optional[np.ndarray]:
-        """Generate trajectories weaving between the oil_rig legs and near the AUV."""
+        """Generate routes outside the rig or through its inspection corridors."""
         z_lo = max(self.cfg.depth_min_z + 0.8, -16.0 if spec.category != "whale" else -17.0)
         z_hi = min(self.cfg.depth_max_z - 0.5, -2.5 if spec.category != "whale" else -6.0)
         # Open gaps between rig columns along X (between -14 and +14) and Y (-16, +3, +20)
         transverse_y_gaps = (-16.0, 3.0, 20.0)
 
-        for _ in range(30):
-            route_kind = str(self.rng.choice(["corridor_y", "gap_x", "near_robot"], p=[0.40, 0.35, 0.25]))
-            if route_kind == "corridor_y":
+        exterior_probability = self.cfg.exterior_route_probability
+        visible = spec.name in self.cfg.visible_species
+        use_exterior = not visible and exterior_probability > 0 and self.rng.random() < exterior_probability
+
+        for attempt in range(30):
+            route = None
+            if not visible and not use_exterior:
+                route = self.rng.choice(["corridor_y", "gap_x", "near_robot"], p=[0.40, 0.35, 0.25])
+            if visible:
+                # Parallel to the west legs (x=-14), outside the inspection corridor.
+                x, z, direction = (-22.0, -5.0, 1) if spec.name == "shark" else (-23.0, -4.0, -1)
+                if attempt % 2:
+                    direction *= -1
+                start = np.array([x, -9.0 - direction * 9.0, z])
+                mid = np.array([x - 0.5, -9.0, z])
+                end = np.array([x, -9.0 + direction * 9.0, z])
+            elif use_exterior:
+                side, direction = self.rng.choice([-1.0, 1.0], size=2)
+                x = side * float(self.rng.uniform(24.0, 28.0))
+                z = float(self.rng.uniform(z_lo, z_hi))
+                start = np.array([x, direction * 28.0, z])
+                mid = np.array([x + side * float(self.rng.uniform(0.0, 2.0)), 0.0,
+                                float(np.clip(z + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
+                end = np.array([x, -direction * 28.0, z])
+            elif route == "corridor_y":
                 # Swim along the wide open underwater corridor between the rig's east/west legs
                 sign = float(self.rng.choice([-1.0, 1.0]))
                 x_mid = float(self.rng.uniform(-9.0, 9.0))
@@ -482,7 +518,7 @@ class MarineLifeEngine:
                 start = np.array([x_mid + float(self.rng.uniform(-3.0, 3.0)), sign * 28.0, z0])
                 mid = np.array([x_mid, float(self.rng.uniform(-8.0, 8.0)), float(np.clip(z0 + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
                 end = np.array([x_mid + float(self.rng.uniform(-4.0, 4.0)), -sign * 29.0, float(np.clip(z0 + self.rng.uniform(-2.0, 2.0), z_lo, z_hi))])
-            elif route_kind == "gap_x":
+            elif route == "gap_x":
                 # Cross directly between the rig legs through one of the transverse gaps
                 sign = float(self.rng.choice([-1.0, 1.0]))
                 y_gap = float(self.rng.choice(transverse_y_gaps)) + float(self.rng.uniform(-2.5, 2.5))

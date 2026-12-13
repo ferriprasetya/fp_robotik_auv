@@ -71,6 +71,11 @@ def build_model(
         cls = SAC if algo == 'sac' else PPO
         model = cls.load(resume_path, env=env, device=device)
         model.tensorboard_log = str(tb_dir)
+        if algo == 'sac':
+            rb_path = Path(resume_path).resolve().parent / 'replay_buffer.pkl'
+            if rb_path.is_file():
+                model.load_replay_buffer(str(rb_path))
+                print(f"[Resume] Loaded SAC replay buffer from {rb_path}")
         return model
 
     hp = cfg['hyperparams']
@@ -88,13 +93,18 @@ def build_model(
     }
 
     if algo == 'sac':
+        target_entropy = hp.get('target_entropy', 'auto')
+        if target_entropy != 'auto':
+            target_entropy = float(target_entropy)
         return SAC(
             **common_kwargs,
-            batch_size=int(hp.get('batch_size', 256)),
-            buffer_size=int(hp.get('buffer_size', 300_000)),
+            batch_size=int(hp.get('batch_size', 512)),
+            buffer_size=int(hp.get('buffer_size', 500_000)),
             learning_starts=int(hp.get('learning_starts', 5_000)),
             tau=float(hp.get('tau', 0.005)),
             ent_coef=hp.get('ent_coef', 'auto'),
+            target_entropy=target_entropy,
+            train_freq=int(hp.get('train_freq', 2)),
             gradient_steps=int(hp.get('gradient_steps', 2)),
             policy_kwargs={'net_arch': net_arch},
         )
@@ -225,17 +235,19 @@ def main() -> None:
     ]
     vec_cls = SubprocVecEnv if args.n_envs > 1 else DummyVecEnv
     train_env = vec_cls(env_fns)
-    # Normalize rewards only so raw observations match ROS 2 sensor_processor_node
-    train_env = VecNormalize(train_env, norm_obs=False, norm_reward=True, clip_reward=10.0)
 
     eval_env_cfg = dict(env_cfg)
     eval_env = DummyVecEnv(
         [make_env(cfg['reward_weights'], enable_dr=False, env_cfg=eval_env_cfg, rank=99, seed=seed)]
     )
-    eval_env = VecNormalize(eval_env, training=False, norm_obs=False, norm_reward=False)
 
-    eval_freq = max(1_000, min(20_000, total_timesteps // 10) // max(1, args.n_envs))
-    ckpt_freq = max(2_000, min(50_000, total_timesteps // 5) // max(1, args.n_envs))
+    # Use VecNormalize(norm_reward=True) only for on-policy PPO; keep raw stationary rewards for off-policy SAC
+    if algo == 'ppo':
+        train_env = VecNormalize(train_env, norm_obs=False, norm_reward=True, clip_reward=10.0)
+        eval_env = VecNormalize(eval_env, training=False, norm_obs=False, norm_reward=False)
+
+    eval_freq = max(1_000, min(25_000, total_timesteps // 10) // max(1, args.n_envs))
+    ckpt_freq = max(2_000, min(100_000, total_timesteps // 5) // max(1, args.n_envs))
 
     callbacks = [
         EvalCallback(
@@ -243,7 +255,7 @@ def main() -> None:
             best_model_save_path=str(ckpt_dir),
             log_path=str(ckpt_dir / 'eval_logs'),
             eval_freq=eval_freq,
-            n_eval_episodes=5,
+            n_eval_episodes=10,
             deterministic=True,
         ),
         CheckpointCallback(
@@ -272,10 +284,15 @@ def main() -> None:
             total_timesteps=total_timesteps,
             callback=CallbackList(callbacks),
             tb_log_name=run_name,
+            reset_num_timesteps=(args.resume is None),
             progress_bar=False,
         )
         final_path = ckpt_dir / 'final_model'
         model.save(str(final_path))
+        if algo == 'sac':
+            rb_path = ckpt_dir / 'replay_buffer.pkl'
+            model.save_replay_buffer(str(rb_path))
+            print(f"[Done] Saved SAC replay buffer to {rb_path}")
         print(f"[Done] Saved final model to {final_path}.zip")
     finally:
         train_env.close()

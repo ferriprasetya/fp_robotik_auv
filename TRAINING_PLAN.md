@@ -73,6 +73,8 @@ Seluruh checklist Fase 0 sudah selesai diimplementasikan dan terverifikasi (`che
 | **Worker 6** | **Anggota 8** | **Ablation E4 — Without DR** | **SAC** | `42` | `--no-dr` | Menghasilkan `inspect_policy_nodr.onnx` untuk E4 (dijalankan sambil coding `evaluate_bag.py`) | CPU / GPU |
 | **Worker 7** *(Opsional)* | **Anggota 7** *(atau estafet Anggota 1/3)* | **Main Policy — Seed 3 / Ablation No-Fish** | **SAC** | `202` | `--dr` | Melengkapi 3 random seeds Main SAC *(prioritas utama Anggota 7 tetap menyelesaikan `auv_autonomy`)* | CPU / GPU |
 
+> **Worker 5** menggunakan Kaggle GPU T4 untuk kedua seed dari awal. Perintah CPU di bawah tetap menjadi referensi konfigurasi awal. Simulasi 8 environment berjalan pada CPU, sedangkan PPO memakai satu perangkat CUDA. Checkpoint CPU lokal seed 42 tidak disertakan dalam perbandingan GPU.
+
 ### 4.3 Perintah Eksekusi Siap Pakai ([train.py](./rl_training/training/train.py))
 ```bash
 git pull origin main
@@ -156,13 +158,30 @@ Agar hasil training RL dan CNN langsung bisa didemokan dan dievaluasi sesuai [RE
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Track A (CNN)** | **Anggota 4** | Capture dataset `oil_rig.sdf` (+ negatif ikan/karang) & retrain CNN | `defect_cnn.onnx`, `training_metrics.json` | `PENDING` | - |
 | **Fase 0 (RL Env)** | **Anggota 5 & 6** | Update `SubmergedInspectEnv` (Oil Rig + LiDAR 360° + Marine Life + Waves) | Env freeze + 4 config YAML (`O_t ∈ R^40`) | `DONE` | Verified `check_env()` + ONNX |
-| **RL Worker 1** | **Anggota 6** | Main **SAC** (Seed `42`, `--dr`) | `best_model.zip` → `inspect_policy.onnx` | `DONE` | `best_eval=+188.26 @ 980k, peak_sr=40%, ONNX 40-dim OK` |
+| **RL Worker 1** | **Anggota 6** | Main **SAC** (Seed `42`, `--dr`) | `best_model.zip` → `inspect_policy.onnx` | `DONE` | `2.0M SAC (final_model): unseen_DR 95% (19/20) / 90% (36/40), 0 struct & 0 fish col, stress 90% (9/10), err=0.084–0.091m, ONNX 40-dim OK` |
 | **RL Worker 2** | **Anggota 5** | Main **SAC** (Seed `101`, `--dr`) | `best_model.zip` (multi-seed) | `PENDING` | - |
 | **RL Worker 3** | **Anggota 1** | Spesialis Celah Pipa (*Tight Pipe-Gap / Bracing*, **SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
 | **RL Worker 4** | **Anggota 2** | Robustness Gelombang & Marine Life Stress (**SAC** Seed `42`) | `best_model.zip` | `PENDING` | - |
-| **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (Seed `42` & `101`, CPU `--n-envs 8`) | `best_model.zip` → `inspect_policy_ppo.onnx` | `PENDING` | - |
-| **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | `inspect_policy_nodr.onnx`, 6 metrik, video | `PENDING` | - |
-| **RL Worker 7** | **Anggota 7** | Main **SAC** (Seed `202`, `--dr`) | [`inspect_policy_s202.onnx`](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202.onnx) | `DONE` | 1,2 juta langkah kumulatif; reward evaluasi terbaik +532,53 (3/5 misi berhasil) |
+| **RL Worker 5** | **Anggota 3** | Pembanding **PPO** (seed `42` & `101`, 8 env) | `best_model.zip` → `inspect_policy_ppo.onnx` | Training selesai di [Kaggle v3](https://www.kaggle.com/code/naufaliadl/auv-worker-5-ppo-gpu-seeds-42-and-101?scriptVersionId=382245332), menunggu evaluasi Anggota 6 | [Hasil DR 90% dan 95%](evaluation/results/anggota_3/README.md) |
+| **RL Worker 6 + Eval** | **Anggota 8** | Ablation E4 (`--no-dr`, **SAC** Seed `42`) + `evaluate_bag.py` + RViz2 | [`inspect_policy_nodr.onnx`](./ros2_ws/src/auv_autonomy/models/inspect_policy_nodr.onnx), `evaluate_bag.py` (6 metrik), `inspection_monitor.rviz` | `DONE` | `1M steps Kaggle GPU; eval_no_dr=+428.59 (SR 40%), eval_dr=+381.07 (SR 40%), ONNX 40-dim OK; 4/4 pytest PASS` |
+| **RL Worker 7** | **Anggota 7** | Main **SAC** (Seed `202`, `--dr`) | [Model utama](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202.onnx) dan [model fallback](./ros2_ws/src/auv_autonomy/models/inspect_policy_s202_fallback.onnx) | `DONE` | 48/90 misi berhasil (53,3%) pada evaluasi ONNX dengan batas 60 detik |
 | **Autonomy** | **Anggota 7** | Implementasi `auv_autonomy` (FSM 5s + ONNX + switch RL/PID) | Node ROS 2 aktif di `full_simulation` | `PENDING` | - |
 
 Uji ulang SAC seed `202` memakai 30 episode deterministik di `oil_rig` tanpa domain randomization (seed `1000`–`1029`). Model dengan reward evaluasi terbaik berhasil di 8/30 episode, dengan 9 tabrakan dan 13 timeout. Model final juga berhasil di 8/30 episode, dengan 7 tabrakan dan 15 timeout. Keduanya memperoleh success rate 26,7%, di bawah target offline 90%.
+
+Strategi evaluasi 60 detik memakai model final pada 1,2 juta langkah kumulatif sebagai model utama. Jika episode masih berlangsung setelah 40 detik simulasi, policy beralih ke checkpoint pada 1,1 juta langkah kumulatif. Di simulator Python `oil_rig` tanpa domain randomization, kedua ekspor ONNX diuji pada seed `2000`–`2029`, `3000`–`3029`, dan `4000`–`4029`.
+
+| Strategi ONNX | Berhasil | Tabrakan | Timeout |
+| :--- | ---: | ---: | ---: |
+| Model utama saja | 46/90 | 33 | 11 |
+| Beralih pada detik ke-40 | 48/90 | 33 | 9 |
+
+Jalankan dari root repositori dengan dependensi `rl_training` terpasang.
+
+```bash
+for seed in 2000 3000 4000; do
+  python rl_training/training/evaluate_sac_fallback.py --seed-start "$seed"
+done
+```
+
+Peralihan policy berlaku di skrip evaluasi Python. Integrasi dan validasi ROS 2/Gazebo masih diperlukan.
