@@ -1,0 +1,5 @@
+<RCC version="1.0">
+  <qresource prefix="/CameraFollowToggle">
+    <file>CameraFollowToggle.qml</file>
+  </qresource>
+</RCC>
