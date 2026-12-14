@@ -46,7 +46,7 @@ Item {
           spacing: 3
 
           Text {
-            text: "PID Error (eX/eY/eZ) & APF"
+            text: "Cascaded Pos→Vel (eX/eY/eZ) & APF"
             color: "#81d4fa"
             font.pixelSize: 11
             font.bold: true

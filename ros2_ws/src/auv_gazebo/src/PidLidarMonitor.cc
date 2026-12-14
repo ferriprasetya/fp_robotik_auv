@@ -46,7 +46,7 @@ PidLidarMonitor::PidLidarMonitor()
 void PidLidarMonitor::LoadConfig(const tinyxml2::XMLElement * /*_pluginElem*/)
 {
   if (this->title.empty()) {
-    this->title = "PID & LiDAR 360";
+    this->title = "Cascaded Pos→Vel & LiDAR 360";
   }
 }
 

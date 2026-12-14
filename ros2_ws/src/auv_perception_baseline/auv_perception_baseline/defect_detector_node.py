@@ -418,12 +418,13 @@ def detect_surface_defect(
 def detect_corrosion_cielab(
     bgr_image: np.ndarray,
     cfg: Optional[DetectorConfig] = None,
-    min_cooccur_ratio: float = 0.003,
+    min_cooccur_ratio: float = 0.0025,
+    min_crack_ratio: float = 0.0010,
 ) -> DetectionResult:
-    """Calibrated CIELAB dark-brown + black co-occurrence detector for oil rig corrosion.
+    """Calibrated CIELAB corrosion (dark-brown + black) and dark-crack detector for oil_rig.
 
-    Calibrated on 600 Morvane/oil_rig frames (0.0% FP on 300 none, 90.3% recall on 300 corrosion,
-    rejects bright orange splash_zone & green marine_growth).
+    Rejects bright orange splash_zone, clean green marine_growth pipes, anodes, and blue open water,
+    while detecting both brown/black oxide corrosion and thin dark cracks embedded on green legs.
     """
     if cfg is None:
         cfg = DetectorConfig()
@@ -431,7 +432,7 @@ def detect_corrosion_cielab(
         return DetectionResult(defect_type='none', confidence=0.0)
 
     roi, x0, y0, full_w, full_h = _crop_inspection_roi(
-        bgr_image, cfg.roi_margin_x, cfg.roi_margin_y
+        bgr_image, min(cfg.roi_margin_x, 0.08), min(cfg.roi_margin_y, 0.05)
     )
     total_pixels = float(roi.shape[0] * roi.shape[1])
     if total_pixels <= 0.0:
@@ -440,7 +441,7 @@ def detect_corrosion_cielab(
     lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
     l_ch, a_ch, b_ch = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
 
-    # Calibrated oxide brown (L* in [16..48], a* in [130..146], b* in [134..150])
+    # 1. Calibrated oxide brown (L* in [16..48], a* in [130..146], b* in [134..150])
     brown_mask = (
         (l_ch >= 16) & (l_ch <= 48)
         & (a_ch >= 130) & (a_ch <= 146)
@@ -454,19 +455,58 @@ def detect_corrosion_cielab(
     cooccur_mask = cv2.bitwise_and(brown_mask, black_dil)
     cooccur_ratio = float(cv2.countNonZero(cooccur_mask)) / total_pixels
 
-    if cooccur_ratio < min_cooccur_ratio:
-        return DetectionResult(defect_type='none', confidence=0.0)
+    if cooccur_ratio >= min_cooccur_ratio:
+        conf = float(np.clip(0.55 + 0.45 * min(1.0, (cooccur_ratio - min_cooccur_ratio) / 0.025), 0.55, 0.99))
+        if conf >= cfg.min_confidence:
+            centroid = _mask_centroid_norm(cooccur_mask, x0, y0, full_w, full_h)
+            return DetectionResult(
+                defect_type='corrosion',
+                confidence=conf,
+                centroid_norm=centroid,
+            )
 
-    conf = float(np.clip(0.55 + 0.45 * min(1.0, (cooccur_ratio - min_cooccur_ratio) / 0.025), 0.55, 0.99))
-    if conf < cfg.min_confidence:
-        return DetectionResult(defect_type='none', confidence=conf)
-
-    centroid = _mask_centroid_norm(cooccur_mask, x0, y0, full_w, full_h)
-    return DetectionResult(
-        defect_type='corrosion',
-        confidence=conf,
-        centroid_norm=centroid,
+    # 2. Thin dark crack embedded on submerged green pipe (L* <= 24 with strong blackhat contrast)
+    k_bh = max(7, int(min(roi.shape[:2]) * 0.04) | 1)
+    bh = cv2.morphologyEx(
+        l_ch,
+        cv2.MORPH_BLACKHAT,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_bh, k_bh)),
     )
+    dark_slit = ((l_ch <= 24) & (bh >= 18)).astype(np.uint8) * 255
+    green_pipe = (
+        (l_ch >= 28) & (l_ch <= 105) & (a_ch <= 125) & (b_ch >= 132)
+    ).astype(np.uint8) * 255
+    green_dil = cv2.dilate(green_pipe, np.ones((9, 9), np.uint8), iterations=1)
+    crack_mask = cv2.bitwise_and(dark_slit, green_dil)
+
+    n_lbl, _, stats, centroids = cv2.connectedComponentsWithStats(crack_mask, connectivity=8)
+    valid_px = 0
+    best_area = 0
+    best_centroid = (0.5, 0.5)
+    for i in range(1, n_lbl):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh_box = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if area >= 6 and max(bw, bh_box) >= 6:
+            valid_px += area
+            if area > best_area:
+                best_area = area
+                best_centroid = (
+                    float(np.clip((x0 + centroids[i][0]) / max(float(full_w), 1.0), 0.0, 1.0)),
+                    float(np.clip((y0 + centroids[i][1]) / max(float(full_h), 1.0), 0.0, 1.0)),
+                )
+
+    crack_ratio = float(valid_px) / total_pixels
+    if crack_ratio >= min_crack_ratio:
+        conf = float(np.clip(0.60 + 0.39 * min(1.0, (crack_ratio - min_crack_ratio) / 0.012), 0.60, 0.99))
+        if conf >= cfg.min_confidence:
+            return DetectionResult(
+                defect_type='crack',
+                confidence=conf,
+                centroid_norm=best_centroid,
+            )
+
+    return DetectionResult(defect_type='none', confidence=0.0)
 
 
 def extract_standoff_from_points(

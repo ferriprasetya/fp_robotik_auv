@@ -1,4 +1,4 @@
-"""Run the seed-202 ONNX policies and publish a body-frame wrench."""
+"""Run ONNX inference and publish a body-frame wrench."""
 
 from pathlib import Path
 
@@ -15,29 +15,53 @@ import yaml
 class RlPolicyNode(Node):
     def __init__(self):
         super().__init__('rl_policy_node')
-        models = Path(get_package_share_directory('auv_autonomy')) / 'models'
-        primary = self.declare_parameter('model_path', str(models / 'inspect_policy_s202.onnx')).value
-        fallback = self.declare_parameter(
-            'fallback_path', str(models / 'inspect_policy_s202_fallback.onnx')
-        ).value
-        self.switch_seconds = self.declare_parameter('switch_seconds', 40.0).value
-        self.episode_seconds = self.declare_parameter('episode_seconds', 60.0).value
-        contract = self.declare_parameter('contract_path', '').value
-        limits = yaml.safe_load(Path(contract).read_text())['actuation']['wrench_limits']
+        model = Path(self.declare_parameter('model_path', 'inspect_policy.onnx').value).expanduser()
+        if model.parent == Path('.') and not model.is_file():
+            model = Path(get_package_share_directory('auv_autonomy')) / 'models' / model
+        contract = Path(self.declare_parameter('contract_path', '').value)
+        limits = yaml.safe_load(contract.read_text())['actuation']['wrench_limits']
         self.limits = np.array([limits[key] for key in ('fx_max', 'fy_max', 'fz_max', 'tau_psi_max')])
+
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
-        self.sessions = [
-            ort.InferenceSession(path, sess_options=options, providers=['CPUExecutionProvider'])
-            for path in (primary, fallback)
-        ]
+        self.session = ort.InferenceSession(
+            str(model), sess_options=options, providers=['CPUExecutionProvider']
+        )
+        inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
+        if (len(inputs) != 1 or inputs[0].type != 'tensor(float)'
+                or inputs[0].shape[1:] != [40] or len(outputs) != 1 or outputs[0].shape[1:] != [4]):
+            raise ValueError(f'{model}: expected float observations [batch, 40] and actions [batch, 4]')
+        self.input_name = inputs[0].name
+        default_fallback = (
+            'inspect_policy_s202_fallback.onnx'
+            if model.name == 'inspect_policy_s202.onnx' else ''
+        )
+        fallback = self.declare_parameter('fallback_path', default_fallback).value
+        self.fallback_session = None
+        if fallback:
+            fallback_path = Path(fallback).expanduser()
+            if fallback_path.parent == Path('.') and not fallback_path.is_file():
+                fallback_path = Path(get_package_share_directory('auv_autonomy')) / 'models' / fallback_path
+            self.fallback_session = ort.InferenceSession(
+                str(fallback_path), sess_options=options, providers=['CPUExecutionProvider']
+            )
+            fallback_inputs, fallback_outputs = self.fallback_session.get_inputs(), self.fallback_session.get_outputs()
+            if (len(fallback_inputs) != 1 or fallback_inputs[0].type != 'tensor(float)'
+                    or fallback_inputs[0].shape[1:] != [40] or len(fallback_outputs) != 1
+                    or fallback_outputs[0].shape[1:] != [4]):
+                raise ValueError(f'{fallback_path}: expected float observations [batch, 40] and actions [batch, 4]')
+        self.switch_seconds = float(self.declare_parameter('switch_seconds', 40.0).value)
+        self.episode_seconds = float(self.declare_parameter('episode_seconds', 60.0).value)
         self.started = None
-        self.received = None
-        self.switched = False
+        self.last_observation = None
+        self.smoothing_alpha = float(
+            np.clip(self.declare_parameter('wrench_smoothing_alpha', 0.35).value, 0.05, 1.0)
+        )
+        self.prev_wrench = np.zeros(4, dtype=np.float64)
         self.publisher = self.create_publisher(WrenchStamped, '/cmd_wrench', 10)
         self.create_subscription(Float32MultiArray, '/rl/observation', self.on_observation, 10)
         self.create_timer(0.1, self.stop_if_stale)
-        self.get_logger().info(f'Loaded seed-202 policies: {primary}, {fallback}')
+        self.get_logger().info(f'Loaded ONNX policy: {model}')
 
     def publish(self, wrench, now):
         message = WrenchStamped()
@@ -49,7 +73,10 @@ class RlPolicyNode(Node):
 
     def stop_if_stale(self):
         now = self.get_clock().now()
-        if self.received is None or (now - self.received).nanoseconds > 500_000_000:
+        if self.last_observation is None or not 0 <= (
+            now - self.last_observation
+        ).nanoseconds <= 500_000_000:
+            self.prev_wrench[:] = 0.0
             self.publish([0.0] * 4, now)
 
     def on_observation(self, message):
@@ -59,20 +86,20 @@ class RlPolicyNode(Node):
         now = self.get_clock().now()
         if self.started is None or now < self.started:
             self.started = now
-            self.switched = False
-            self.get_logger().info('Received 40-element observation; starting primary policy')
-        self.received = now
         elapsed = (now - self.started).nanoseconds / 1e9
-        if elapsed >= self.episode_seconds:
-            self.publish([0.0] * 4, now)
+        if self.fallback_session is not None and elapsed >= self.episode_seconds:
+            self.prev_wrench[:] = 0.0
+            self.publish(self.prev_wrench, now)
             return
-        use_fallback = elapsed >= self.switch_seconds
-        if use_fallback and not self.switched:
-            self.switched = True
-            self.get_logger().info('Switching to fallback policy')
-        policy = self.sessions[int(use_fallback)]
-        action = policy.run(None, {policy.get_inputs()[0].name: observation[None, :]})[0][0]
-        self.publish(np.clip(action, -1, 1) * self.limits, now)
+        session = self.fallback_session if self.fallback_session is not None and elapsed >= self.switch_seconds else self.session
+        action = session.run(None, {session.get_inputs()[0].name: observation[None, :]})[0][0]
+        if np.isfinite(action).all():
+            self.last_observation = now
+            raw_wrench = np.clip(action, -1, 1) * self.limits
+            self.prev_wrench = (
+                self.smoothing_alpha * raw_wrench + (1.0 - self.smoothing_alpha) * self.prev_wrench
+            )
+            self.publish(self.prev_wrench, now)
 
 
 def main(args=None):

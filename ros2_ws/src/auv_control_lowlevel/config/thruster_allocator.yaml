@@ -2,6 +2,8 @@ thruster_allocator_node:
   ros__parameters:
     command_timeout: 0.25
     odom_timeout: 0.25
-    attitude_kp: [4.0, 4.0]
-    attitude_kd: [1.0, 1.0]
-    max_attitude_torque: 5.0
+    # Critically damped roll/pitch pole placement (I_eff=0.28, wn=10.5 rad/s, zeta=1.0)
+    # overcomes Munk pitch instability (9.07 * V^2 N*m/rad) in Java Sea West Monsoon waves
+    attitude_kp: [31.0, 31.0]
+    attitude_kd: [5.8, 5.8]
+    max_attitude_torque: 25.0

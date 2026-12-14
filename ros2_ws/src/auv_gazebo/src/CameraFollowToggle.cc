@@ -48,7 +48,14 @@ CameraFollowToggle::CameraFollowToggle()
 {
   this->followTimer_.setInterval(50);  // 20 Hz smooth 3rd-person camera update
   QObject::connect(&this->followTimer_, &QTimer::timeout, this, [this]() {
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+    if (this->trackPublisher_.HasConnections()) {
+      this->followTimer_.stop();
+      this->EnableThirdPersonFollow();
+    }
+#else
     this->UpdateFollowCamera();
+#endif
   });
 }
 
@@ -58,6 +65,9 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
     this->title = "Camera View";
   }
   if (_pluginElem) {
+    if (auto elem = _pluginElem->FirstChildElement("follow_on_start")) {
+      elem->QueryBoolText(&this->following_);
+    }
     if (auto elem = _pluginElem->FirstChildElement("world_name")) {
       if (elem->GetText()) {
         this->worldName_ = elem->GetText();
@@ -99,6 +109,13 @@ void CameraFollowToggle::LoadConfig(const tinyxml2::XMLElement *_pluginElem)
           << " for target '" << this->targetName_ << "'." << std::endl;
   }
 #endif
+  if (this->following_) {
+#ifdef AUV_USE_CAMERA_TRACK_TOPIC
+    this->followTimer_.start();
+#else
+    this->EnableThirdPersonFollow();
+#endif
+  }
 }
 
 void CameraFollowToggle::OnDynamicPose(const gz::msgs::Pose_V &_msg)
@@ -125,7 +142,7 @@ bool CameraFollowToggle::Following() const
 void CameraFollowToggle::toggleFollow()
 {
 #ifdef AUV_USE_CAMERA_TRACK_TOPIC
-  if (!this->trackPublisher_.HasConnections()) {
+  if (!this->following_ && !this->trackPublisher_.HasConnections()) {
     gzwarn << "CameraFollowToggle: Gazebo camera tracker is not ready." << std::endl;
     return;
   }
@@ -200,6 +217,7 @@ void CameraFollowToggle::UpdateFollowCamera()
 
 void CameraFollowToggle::ResetToDefaultView()
 {
+  this->followTimer_.stop();
 #ifdef AUV_USE_CAMERA_TRACK_TOPIC
   gz::msgs::CameraTrack track;
   track.set_track_mode(gz::msgs::CameraTrack::NONE);
