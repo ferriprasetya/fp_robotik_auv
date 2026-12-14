@@ -1,10 +1,43 @@
 # BlueROV2 Heavy untuk Inspeksi Struktur Bawah Laut
 
-**[Tonton video demo di Google Drive](https://drive.google.com/drive/folders/1Ltk3iqD2RwVnjToMw6IXbEYe5oYdwKVh?usp=sharing)** · [Unduh pitch deck](ppt/Pitch%20Deck.pptx)
+**[Tonton video demo di Google Drive](https://drive.google.com/drive/folders/1Ltk3iqD2RwVnjToMw6IXbEYe5oYdwKVh?usp=sharing)** · [Buka pitch deck PDF](ppt/Pitch%20Deck.pptx.pdf)
 
 Final Project Robotika, Kategori A (Autonomous Navigation). Tim beranggotakan 8 orang mengembangkan simulasi BlueROV2 Heavy dengan 6 derajat kebebasan dan 8 thruster. Robot bergerak menuju titik inspeksi, menjaga posisi di dekat struktur, dan mengirim data dari kamera, sonar, serta LiDAR ke ROS 2.
 
-[Quickstart](#quickstart) · [Demo RL E3](#demo-rl-e3) · [Hasil pengujian](#hasil-pengujian) · [Evaluasi ulang](#evaluasi-ulang) · [Struktur repo](#struktur-repo)
+[Gambaran sistem](#gambaran-sistem) · [Quickstart](#quickstart) · [Demo RL E3](#demo-rl-e3) · [Latihan AI](#environment-latihan-ai) · [Hasil](#hasil-pengujian) · [Struktur repo](#struktur-repo)
+
+![BlueROV2 di Gazebo pada lingkungan oil rig](docs/assets/readme/gazebo-oil-rig.png)
+
+*Cuplikan simulasi Gazebo milik tim. BlueROV2 berada di dekat struktur oil rig; GUI juga memuat kamera dan monitor PID/LiDAR.*
+
+## Gambaran sistem
+
+Robot membaca gerakan dan lingkungan menggunakan sensor. Kontroler menghitung dorongan menuju target, lalu thruster allocator membagi dorongan ke delapan thruster.
+
+```mermaid
+flowchart LR
+    G["Gazebo: robot, sensor, oil rig, arus"] -->|ros_gz_bridge| S["ROS 2: data sensor"]
+    S --> E["EKF: posisi dan orientasi"]
+    S --> V["Persepsi: kamera dan jarak"]
+    E --> C["Kontroler: PID + APF atau RL"]
+    W["Target / waypoint"] --> C
+    C -->|/cmd_wrench| A["Thruster allocator"]
+    A -->|8 perintah thruster| G
+    V --> D["/inspect_surface"]
+```
+
+| Komponen | Fungsi utama |
+| --- | --- |
+| Gazebo dan `ros_gz_bridge` | Menjalankan dunia 3D dan menjembatani sensor serta perintah thruster |
+| EKF | Menggabungkan IMU, DVL, dan kedalaman menjadi estimasi `/odom/filtered` |
+| Persepsi | Mengolah kamera dan data jarak untuk mengirim hasil ke `/inspect_surface` |
+| Mission planner | Mengirim waypoint ke `/target_pose` untuk rute mengelilingi oil rig |
+| PID + APF atau RL | Menghitung permintaan gaya dan torsi pada `/cmd_wrench` |
+| Thruster allocator | Membagi permintaan gaya ke `/thrusters/cmd_1` sampai `/thrusters/cmd_8` |
+
+![BlueROV2 mendekati retakan pada oil rig di Gazebo](docs/assets/readme/gazebo-crack-inspection.png)
+
+*BlueROV2 mendekati retakan dalam rekaman demo. Panel kiri menampilkan prediksi CIELAB `CORROSION`; ground truth oil rig mengidentifikasi objek sebagai retakan.*
 
 ## Lingkup simulasi
 
@@ -56,15 +89,13 @@ Gunakan `headless:=true camera_preview:=false` untuk berjalan tanpa jendela. Jik
 
 ## Demo RL E3
 
-Perintah berikut menggunakan `rl_model` dan argumen spawn yang ditambahkan di [integrasi end-to-end](https://github.com/ferriprasetya/fp_robotik_auv/pull/38). Jika `ros2 launch auv_gazebo full_simulation.launch.py --show-args` belum menampilkan argumen tersebut di `main`, build branch `feat/end-to-end` di worktree tersendiri:
+Integrasi `rl_model` dan argumen spawn sudah tersedia di `main`. Setelah build dan sourcing seperti di atas, pastikan Python ROS dapat mengimpor `rclpy` dan `onnxruntime`:
 
 ```bash
-git fetch origin
-git worktree add --detach ../fp_robotik_auv-e3 origin/feat/end-to-end
-cd ../fp_robotik_auv-e3
+/usr/bin/python3 -c "import rclpy, onnxruntime; print('ROS 2 dan ONNX Runtime siap')"
 ```
 
-Di worktree itu, ulangi langkah build dan sourcing di [Quickstart](#quickstart). Pastikan Python ROS 2 dapat memuat `rclpy` dan `onnxruntime`. Jika ONNX Runtime ada di virtual environment yang memakai versi Python yang sama dengan ROS 2, tambahkan `rl_python:=/path/ke/venv/bin/python` pada perintah launch.
+Jalankan dari root repo untuk membuka Gazebo, mengaktifkan arus dan ikan, lalu mengirim robot ke target tertentu. Jika ONNX Runtime ada di virtual environment dengan versi Python yang sama dengan ROS 2, tambahkan `rl_python:=/path/ke/venv/bin/python`.
 
 ```bash
 ros2 launch auv_gazebo full_simulation.launch.py \
@@ -76,8 +107,8 @@ ros2 launch auv_gazebo full_simulation.launch.py \
 
 - **Spawn** memakai koordinat Gazebo `world`. **Target** dipublikasikan dalam frame `odom`, dengan X dan Y relatif ke posisi spawn dan Z mengikuti kedalaman absolut. Dalam contoh ini target setara dengan `(-16.4, -9.0, -6.0)` di `world`. Baca [kontrak frame dan topik](contracts/topics_contract.md).
 - Contoh memakai preset default `java_sea_west_monsoon`. Untuk memakai profil dasar E3, kosongkan preset dengan `java_sea_preset:=''`. Matikan `offshore_physics` juga bila ingin mengisolasi profil arus dasar benchmark dari gelombang dan turbulensi.
-- Launcher menerbitkan satu target tetap. Demo beberapa waypoint di laporan Worker 1 adalah skenario tersendiri.
-- Ganti ke `controller:=pid` untuk pembanding, atau gunakan `rl_model:=inspect_policy_nodr.onnx` untuk policy SAC yang dilatih tanpa domain randomization.
+- Jika `orbit_rig:=true` dan target tidak diisi, mission planner mengirim rute waypoint mengelilingi rig. Mengisi `target_x`, `target_y`, atau `target_z` seperti contoh di atas memilih satu target tetap. Rute orbit memakai offset spawn yang ditentukan dalam kode mission planner; sesuaikan rute jika mengubah spawn.
+- Ganti ke `controller:=pid` atau `controller:=cascaded` untuk menjalankan kontroler non-RL, atau gunakan `rl_model:=inspect_policy_nodr.onnx` untuk policy SAC yang dilatih tanpa domain randomization. Launch saat ini meneruskan kedua pilihan non-RL ke node kontrol yang sama.
 
 Pantau simulasi dari terminal kedua setelah sourcing:
 
@@ -87,7 +118,33 @@ ros2 topic hz /rl/observation
 rviz2 -d evaluation/rviz/inspection_monitor.rviz --ros-args -p use_sim_time:=true
 ```
 
+## Environment latihan AI
+
+Latihan berlangsung di `SubmergedInspectEnv`, environment Python berbasis Gymnasium dengan model gerak Fossen. Setiap episode menempatkan robot dan target pada skenario oil rig. AI menerima **40 angka observasi** dan menghasilkan **4 aksi**.
+
+| Observasi | Isi |
+| --- | --- |
+| 9 keadaan robot | Posisi relatif target, kesalahan arah, kecepatan linear dan yaw |
+| 15 sektor sonar | Perkiraan jarak di depan robot |
+| 16 sektor LiDAR | Perkiraan jarak di sekeliling robot |
+
+Empat aksi mengatur surge (maju/mundur), sway (geser), heave (naik/turun), dan yaw (berputar). Environment menghitung gerakan menggunakan massa, drag, gaya apung, arus, dan gelombang. Reward mempertimbangkan kemajuan menuju target, jarak aman, gerakan, dan tabrakan.
+
+Konfigurasi utama menggunakan dua lintasan: **7 waypoint** di sekitar kaki rig, atau **5 waypoint** melewati celah pipa. Probabilitas memilih celah pipa adalah 35%. Domain randomization memvariasikan kondisi latihan, termasuk arus, drag, dan noise sensor.
+
+```text
+Fossen / Gymnasium → pelatihan SAC atau PPO → ekspor ONNX → ROS 2 + Gazebo
+```
+
+![Grafik reward PPO selama evaluasi berkala](evaluation/results/anggota_3/ppo_eval.png)
+
+*Grafik evaluasi PPO dari latihan offline. Rincian seed dan metode tersedia pada [laporan Worker 5](evaluation/results/anggota_3/README.md).*
+
+Baca [penjelasan environment](rl_training/envs/README.md), [konfigurasi latihan](rl_training/training/configs/v2_main.yaml), dan [panduan training](rl_training/README.md).
+
 ## Hasil pengujian
+
+Hasil berikut berasal dari catatan eksperimen tim. Kondisi, seed, dan simulator dicantumkan agar tiap angka dapat ditafsirkan sesuai percobaannya.
 
 ### Gazebo E3 dengan policy SAC
 
@@ -130,7 +187,7 @@ Validasi [world dan sensor](docs/anggota_2_implementation_report.md) mencatat 12
 | E3 | Arus dinamis, 0,2–0,6 m/s | Ukur respons terhadap gangguan |
 | E4 | Profil dasar E3 | Bandingkan SAC dengan dan tanpa DR |
 
-Rekam dari terminal lain ketika simulasi sudah berjalan. Contoh ini memakai konfigurasi E3 dengan spawn bawaan:
+Rekam dari terminal lain ketika simulasi sudah berjalan. Contoh berikut merekam trial E3:
 
 ```bash
 bash evaluation/scripts/record_experiment_bag.sh E3 sac 01 120
@@ -139,7 +196,7 @@ python3 evaluation/scripts/evaluate_bag.py \
   --output-dir evaluation/results/E3_sac_trial_01
 ```
 
-CLI evaluator memakai offset spawn bawaan untuk pemetaan `odom` ke `world`. Untuk spawn khusus, pakai offset X dan Y yang sesuai saat memanggil `evaluate_telemetry(..., spawn_offset_xy=...)`, terutama untuk mencocokkan titik retakan dengan ground truth. Lihat [panduan evaluasi](evaluation/README.md) untuk agregasi trial, plot, dan evaluasi model offline.
+CLI evaluator memakai offset `(-17, -9)` untuk oil rig, sedangkan spawn default launch saat ini `(-19.5, 0.0)`. Untuk spawn default saat ini maupun spawn khusus, pakai offset X dan Y yang sesuai saat memanggil `evaluate_telemetry(..., spawn_offset_xy=...)`, terutama untuk mencocokkan titik retakan dengan ground truth. Lihat [panduan evaluasi](evaluation/README.md) untuk agregasi trial, plot, dan evaluasi model offline.
 
 ## Struktur repo
 
