@@ -76,7 +76,23 @@ source ros2_ws/install/setup.bash
 
 Jalankan dua perintah `source` lagi di setiap terminal baru. Kalau build lama mengambil Python dari PlatformIO atau virtual environment, buka Bash baru dan build ulang dengan `--cmake-clean-cache`.
 
-### 3. Jalankan Gazebo dengan PID + APF
+### 3. Jalankan Gazebo dengan cascaded controller
+
+Jalankan dari root repo setelah build workspace. Perintah ini membuka Gazebo dan preview kamera:
+
+```bash
+source /opt/ros/lyrical/setup.bash
+source ros2_ws/install/setup.bash
+
+ros2 launch auv_gazebo full_simulation.launch.py \
+  controller:=cascaded \
+  headless:=false \
+  camera_preview:=true
+```
+
+Secara default, simulasi memakai world oil rig dan mission planner mengirim waypoint mengelilingi rig. Tekan `Ctrl+C` di terminal untuk menghentikan simulasi.
+
+### Alternatif: PID + APF dengan skenario E1
 
 ```bash
 ros2 launch auv_gazebo full_simulation.launch.py \
