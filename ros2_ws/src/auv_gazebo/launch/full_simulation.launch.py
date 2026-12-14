@@ -72,6 +72,12 @@ def launch_setup(context, *args, **kwargs):
     publish_target_pose = (
         LaunchConfiguration("publish_target_pose").perform(context).lower() in ("true", "1")
     )
+    orbit_rig = (
+        LaunchConfiguration("orbit_rig").perform(context).lower() in ("true", "1")
+    )
+    explicit_target = any(
+        LaunchConfiguration(k).perform(context).strip() for k in ("target_x", "target_y", "target_z")
+    )
 
     default_target = ("1.5", "0.0", "-6.0") if world == "oil_rig.sdf" else ("1.5", "0.5", "-3.65")
     target_x = float(LaunchConfiguration("target_x").perform(context) or default_target[0])
@@ -97,6 +103,9 @@ def launch_setup(context, *args, **kwargs):
             "marine_life_preset": marine_life_preset,
             "marine_life_seed": marine_life_seed,
             "seed": seed,
+            "spawn_x": LaunchConfiguration("spawn_x").perform(context),
+            "spawn_y": LaunchConfiguration("spawn_y").perform(context),
+            "spawn_z": LaunchConfiguration("spawn_z").perform(context),
         }.items(),
     )
 
@@ -140,21 +149,31 @@ def launch_setup(context, *args, **kwargs):
         ])
 
     if publish_target_pose:
-        target_msg = (
-            f"{{header: {{frame_id: 'odom'}}, "
-            f"pose: {{position: {{x: {target_x}, y: {target_y}, z: {target_z}}}, "
-            f"orientation: {{w: 1.0}}}}}}"
-        )
-        delayed_actions.append(
-            ExecuteProcess(
-                cmd=[
-                    "ros2", "topic", "pub", "-r", "10",
-                    "/target_pose", "geometry_msgs/msg/PoseStamped",
-                    target_msg,
-                ],
-                output="screen",
+        if orbit_rig and world == "oil_rig.sdf" and not explicit_target:
+            delayed_actions.append(
+                Node(
+                    package="auv_autonomy",
+                    executable="mission_planner_node",
+                    output="screen",
+                    parameters=[{"use_sim_time": use_sim_time.lower() == "true"}],
+                )
             )
-        )
+        else:
+            target_msg = (
+                f"{{header: {{frame_id: 'odom'}}, "
+                f"pose: {{position: {{x: {target_x}, y: {target_y}, z: {target_z}}}, "
+                f"orientation: {{w: 1.0}}}}}}"
+            )
+            delayed_actions.append(
+                ExecuteProcess(
+                    cmd=[
+                        "ros2", "topic", "pub", "-r", "10",
+                        "/target_pose", "geometry_msgs/msg/PoseStamped",
+                        target_msg,
+                    ],
+                    output="screen",
+                )
+            )
 
     return [
         sim_launch,
@@ -186,7 +205,7 @@ def generate_launch_description() -> LaunchDescription:
             description="Show top-right front-camera POV box in Gazebo GUI.",
         ),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
-        DeclareLaunchArgument("controller", default_value="pid", choices=["pid", "rl"]),
+        DeclareLaunchArgument("controller", default_value="cascaded", choices=["cascaded", "pid", "rl"]),
         DeclareLaunchArgument(
             "rl_model", default_value="inspect_policy.onnx",
             description="Packaged ONNX filename or filesystem path for the RL controller.",
@@ -236,6 +255,14 @@ def generate_launch_description() -> LaunchDescription:
             default_value="true",
             description="Publish a continuous /target_pose command so the AUV moves automatically.",
         ),
+        DeclareLaunchArgument(
+            "orbit_rig",
+            default_value="true",
+            description="Run mission_planner_node to dive and orbit around oil_rig.sdf.",
+        ),
+        DeclareLaunchArgument("spawn_x", default_value=""),
+        DeclareLaunchArgument("spawn_y", default_value=""),
+        DeclareLaunchArgument("spawn_z", default_value=""),
         DeclareLaunchArgument("target_x", default_value=""),
         DeclareLaunchArgument("target_y", default_value=""),
         DeclareLaunchArgument("target_z", default_value=""),

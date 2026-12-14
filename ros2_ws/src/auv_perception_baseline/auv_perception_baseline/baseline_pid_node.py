@@ -29,19 +29,19 @@ class PidApfConfig:
     """Parameters for 6-DOF body-frame PID and sonar APF obstacle avoidance."""
 
     kp: np.ndarray = field(
-        default_factory=lambda: np.array([75.0, 95.0, 100.0, 2.0, 2.0, 14.0], dtype=np.float64)
+        default_factory=lambda: np.array([75.0, 95.0, 100.0, 0.0, 0.0, 12.0], dtype=np.float64)
     )
     ki: np.ndarray = field(
-        default_factory=lambda: np.array([25.0, 32.0, 34.0, 0.0, 0.0, 2.0], dtype=np.float64)
+        default_factory=lambda: np.array([25.0, 32.0, 34.0, 0.0, 0.0, 1.5], dtype=np.float64)
     )
     kd: np.ndarray = field(
-        default_factory=lambda: np.array([52.0, 68.0, 74.0, 0.8, 0.8, 5.0], dtype=np.float64)
+        default_factory=lambda: np.array([52.0, 68.0, 74.0, 0.0, 0.0, 4.5], dtype=np.float64)
     )
     integral_limit: np.ndarray = field(
         default_factory=lambda: np.array([1.2, 0.9375, 0.88, 0.5, 0.5, 1.5], dtype=np.float64)
     )
     wrench_limits: np.ndarray = field(
-        default_factory=lambda: np.array([80.0, 80.0, 100.0, 15.0, 15.0, 25.0], dtype=np.float64)
+        default_factory=lambda: np.array([320.0, 320.0, 360.0, 25.0, 25.0, 60.0], dtype=np.float64)
     )
     apf_enabled: bool = True
     apf_safe_distance: float = 1.2
@@ -56,6 +56,21 @@ class PidApfConfig:
     lidar_max_range: float = 12.0
     lidar_offset: np.ndarray = field(
         default_factory=lambda: np.array([0.0, 0.0, 0.22], dtype=np.float64)
+    )
+    pos_to_vel_gain: np.ndarray = field(
+        default_factory=lambda: np.array([0.8, 0.8, 1.0], dtype=np.float64)
+    )
+    max_lin_vel: np.ndarray = field(
+        default_factory=lambda: np.array([1.0, 1.0, 0.8], dtype=np.float64)
+    )
+    vel_kp: np.ndarray = field(
+        default_factory=lambda: np.array([98.0, 139.0, 151.0], dtype=np.float64)
+    )
+    vel_ki: np.ndarray = field(
+        default_factory=lambda: np.array([55.0, 78.0, 85.0], dtype=np.float64)
+    )
+    vel_integral_limit: np.ndarray = field(
+        default_factory=lambda: np.array([3.0, 3.0, 3.2], dtype=np.float64)
     )
 
 
@@ -166,6 +181,16 @@ class PidApfController:
         self._prev_error: Optional[np.ndarray] = None
         self.last_pos_error_body = np.zeros(3, dtype=np.float64)
         self.last_apf_force = np.zeros(3, dtype=np.float64)
+        # Wave low-pass filter, slow current-only DOB & slew-rate limiter states
+        self._v_filt: Optional[np.ndarray] = None
+        self._dob_z = np.zeros(3, dtype=np.float64)
+        self._prev_force_lin = np.zeros(3, dtype=np.float64)
+        self._prev_wrench = np.zeros(6, dtype=np.float64)
+        self._dob_mass = np.array([17.0, 24.2, 26.07], dtype=np.float64)
+        self._dob_d_lin = np.array([4.03, 6.22, 5.18], dtype=np.float64)
+        self._dob_d_quad = np.array([18.18, 21.66, 36.99], dtype=np.float64)
+        self._dob_gain = np.array([0.45, 0.45, 0.55], dtype=np.float64)
+        self._dob_limit = np.array([45.0, 45.0, 55.0], dtype=np.float64)
 
     def reset(self) -> None:
         """Reset integrator and derivative memory (used on timeout/fail-safe)."""
@@ -173,6 +198,10 @@ class PidApfController:
         self._prev_error = None
         self.last_pos_error_body.fill(0.0)
         self.last_apf_force.fill(0.0)
+        self._v_filt = None
+        self._dob_z.fill(0.0)
+        self._prev_force_lin.fill(0.0)
+        self._prev_wrench.fill(0.0)
 
     def compute_wrench(
         self,
@@ -197,36 +226,76 @@ class PidApfController:
 
         error = np.concatenate([pos_err_body, att_err_body])
 
-        candidate = np.clip(
-            self._integral + error * dt_safe,
-            -self.cfg.integral_limit,
-            self.cfg.integral_limit,
+        # Outer loop: Smooth C-infinity Position -> Bounded Velocity (Cascaded Control)
+        safe_vmax = np.maximum(self.cfg.max_lin_vel, 1e-3)
+        desired_vel_body = safe_vmax * np.tanh(
+            (self.cfg.pos_to_vel_gain * pos_err_body) / safe_vmax
         )
 
-        # Prefer EKF body-frame twist damping (derivative-on-measurement) to avoid
-        # waypoint-step derivative kick and sensor differentiation noise.
-        if current_twist_body is not None:
+        has_twist = (
+            current_twist_body is not None
+            and np.asarray(current_twist_body, dtype=np.float64).shape == (6,)
+            and np.isfinite(current_twist_body).all()
+        )
+        if has_twist:
             twist_arr = np.asarray(current_twist_body, dtype=np.float64)
-            if twist_arr.shape == (6,) and np.isfinite(twist_arr).all():
-                derivative = -twist_arr
+            v_raw = twist_arr[:3]
+            # Light low-pass filter (tau = 0.04 s, < 5 deg phase lag) to clean sensor noise
+            alpha_w = dt_safe / (0.04 + dt_safe)
+            if self._v_filt is None:
+                self._v_filt = v_raw.copy()
             else:
-                derivative = np.zeros(6, dtype=np.float64)
-        elif self._prev_error is None:
-            derivative = np.zeros(6, dtype=np.float64)
+                self._v_filt = alpha_w * v_raw + (1.0 - alpha_w) * self._v_filt
+
+            vel_err_body = desired_vel_body - self._v_filt
+            ang_derivative = -twist_arr[3:]
+            # Exact Fossen added-mass Coriolis (Munk moment) feedforward cancellation:
+            # X_udot=5.5, Y_vdot=12.7, Z_wdot=14.57 => C_A(v)v = [1.87*v*w, -9.07*u*w, 7.20*u*v]
+            u_b, v_b, w_b = self._v_filt
+            tau_munk_ff = np.clip(
+                np.array([1.87 * v_b * w_b, -9.07 * u_b * w_b, 7.20 * u_b * v_b], dtype=np.float64),
+                -np.array([15.0, 20.0, 15.0], dtype=np.float64),
+                np.array([15.0, 20.0, 15.0], dtype=np.float64),
+            )
         else:
-            derivative = (error - self._prev_error) / dt_safe
+            twist_arr = np.zeros(6, dtype=np.float64)
+            vel_err_body = desired_vel_body
+            tau_munk_ff = np.zeros(3, dtype=np.float64)
+            ang_derivative = (
+                np.zeros(3, dtype=np.float64)
+                if self._prev_error is None
+                else (att_err_body - self._prev_error[3:]) / dt_safe
+            )
+
         self._prev_error = error.copy()
 
-        wrench = (
-            self.cfg.kp * error
-            + self.cfg.ki * candidate
-            + self.cfg.kd * derivative
+        # Inner loop: Pole-Placed Velocity PI + Hydrodynamic Drag FF + Munk-Moment Cancellation
+        inner_err = np.concatenate([vel_err_body, att_err_body])
+        eff_int_limit = self.cfg.integral_limit.copy()
+        eff_int_limit[:3] = np.maximum(eff_int_limit[:3], self.cfg.vel_integral_limit)
+        candidate = np.clip(
+            self._integral + inner_err * dt_safe,
+            -eff_int_limit,
+            eff_int_limit,
         )
+
+        drag_ff = (
+            self._dob_d_lin * desired_vel_body
+            + self._dob_d_quad * np.abs(desired_vel_body) * desired_vel_body
+        )
+        force_lin = drag_ff + self.cfg.vel_kp * vel_err_body + self.cfg.vel_ki * candidate[:3]
+        torque_ang = (
+            tau_munk_ff
+            + self.cfg.kp[3:] * att_err_body
+            + self.cfg.ki[3:] * candidate[3:]
+            + self.cfg.kd[3:] * ang_derivative
+        )
+        wrench = np.concatenate([force_lin, torque_ang])
         self.last_pos_error_body = pos_err_body.copy()
         apf_force = np.zeros(3, dtype=np.float64)
 
         # Freeze only axes where integration would drive saturation further.
-        blocked = (np.abs(wrench) > self.cfg.wrench_limits) & (wrench * error > 0)
+        blocked = (np.abs(wrench) > self.cfg.wrench_limits) & (wrench * inner_err > 0)
         self._integral = np.where(blocked, self._integral, candidate)
 
         if self.cfg.apf_enabled and (sonar_points is not None or lidar_points is not None):
@@ -268,7 +337,15 @@ class PidApfController:
                     self._integral[:3] *= 0.95
 
         self.last_apf_force = apf_force
-        return np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
+        clamped = np.clip(wrench, -self.cfg.wrench_limits, self.cfg.wrench_limits)
+        # Slew-rate limiter prevents sudden thruster slamming in waves while keeping fast response
+        max_delta = np.array([300.0, 300.0, 350.0, 35.0, 35.0, 60.0], dtype=np.float64) * dt_safe
+        clamped = self._prev_wrench + np.clip(
+            clamped - self._prev_wrench, -max_delta, max_delta
+        )
+        self._prev_wrench = clamped.copy()
+        self._prev_force_lin = clamped[:3].copy()
+        return clamped
 
 
 def _to_vec(values: Sequence[float], expected_len: int) -> np.ndarray:
@@ -299,12 +376,12 @@ class BaselinePidNode(Node):
         self.declare_parameter('pid.kd', defaults.kd.tolist())
         self.declare_parameter('pid.integral_limit', defaults.integral_limit.tolist())
 
-        self.declare_parameter('wrench_limits.fx_max', 80.0)
-        self.declare_parameter('wrench_limits.fy_max', 80.0)
-        self.declare_parameter('wrench_limits.fz_max', 100.0)
-        self.declare_parameter('wrench_limits.tx_max', 15.0)
-        self.declare_parameter('wrench_limits.ty_max', 15.0)
-        self.declare_parameter('wrench_limits.tz_max', 25.0)
+        self.declare_parameter('wrench_limits.fx_max', 320.0)
+        self.declare_parameter('wrench_limits.fy_max', 320.0)
+        self.declare_parameter('wrench_limits.fz_max', 360.0)
+        self.declare_parameter('wrench_limits.tx_max', 25.0)
+        self.declare_parameter('wrench_limits.ty_max', 25.0)
+        self.declare_parameter('wrench_limits.tz_max', 60.0)
 
         self.declare_parameter('apf.enabled', True)
         self.declare_parameter('apf.safe_distance', 1.2)
@@ -316,6 +393,12 @@ class BaselinePidNode(Node):
         self.declare_parameter('apf.lidar_min_range', 0.15)
         self.declare_parameter('apf.lidar_max_range', 12.0)
         self.declare_parameter('apf.lidar_offset', [0.0, 0.0, 0.22])
+
+        self.declare_parameter('cascaded.pos_to_vel_gain', defaults.pos_to_vel_gain.tolist())
+        self.declare_parameter('cascaded.max_lin_vel', defaults.max_lin_vel.tolist())
+        self.declare_parameter('cascaded.vel_kp', defaults.vel_kp.tolist())
+        self.declare_parameter('cascaded.vel_ki', defaults.vel_ki.tolist())
+        self.declare_parameter('cascaded.vel_integral_limit', defaults.vel_integral_limit.tolist())
 
         cfg = PidApfConfig(
             kp=_to_vec(self.get_parameter('pid.kp').value, 6),
@@ -334,6 +417,11 @@ class BaselinePidNode(Node):
             apf_safe_distance=float(self.get_parameter('apf.safe_distance').value),
             apf_repulsive_gain=float(self.get_parameter('apf.repulsive_gain').value),
             apf_max_force=float(self.get_parameter('apf.max_repulsive_force').value),
+            pos_to_vel_gain=_to_vec(self.get_parameter('cascaded.pos_to_vel_gain').value, 3),
+            max_lin_vel=_to_vec(self.get_parameter('cascaded.max_lin_vel').value, 3),
+            vel_kp=_to_vec(self.get_parameter('cascaded.vel_kp').value, 3),
+            vel_ki=_to_vec(self.get_parameter('cascaded.vel_ki').value, 3),
+            vel_integral_limit=_to_vec(self.get_parameter('cascaded.vel_integral_limit').value, 3),
             sonar_min_range=float(self.get_parameter('apf.sonar_min_range').value),
             sonar_max_range=float(self.get_parameter('apf.sonar_max_range').value),
             sonar_offset=_to_vec(self.get_parameter('apf.sonar_offset').value, 3),
@@ -444,6 +532,12 @@ class BaselinePidNode(Node):
             return
 
         cp = self._latest_odom.pose.pose.position
+        if cp.z > 0.15:
+            # Wait until touching water surface before engaging thrusters
+            self.controller.reset()
+            self._publish_zero_wrench(now_msg)
+            return
+
         cq = self._latest_odom.pose.pose.orientation
         cv_lin = self._latest_odom.twist.twist.linear
         cv_ang = self._latest_odom.twist.twist.angular

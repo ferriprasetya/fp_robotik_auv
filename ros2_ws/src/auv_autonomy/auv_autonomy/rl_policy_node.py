@@ -33,6 +33,10 @@ class RlPolicyNode(Node):
             raise ValueError(f'{model}: expected float observations [batch, 40] and actions [batch, 4]')
         self.input_name = inputs[0].name
         self.last_observation = None
+        self.smoothing_alpha = float(
+            np.clip(self.declare_parameter('wrench_smoothing_alpha', 0.35).value, 0.05, 1.0)
+        )
+        self.prev_wrench = np.zeros(4, dtype=np.float64)
         self.publisher = self.create_publisher(WrenchStamped, '/cmd_wrench', 10)
         self.create_subscription(Float32MultiArray, '/rl/observation', self.on_observation, 10)
         self.create_timer(0.1, self.stop_if_stale)
@@ -51,6 +55,7 @@ class RlPolicyNode(Node):
         if self.last_observation is None or not 0 <= (
             now - self.last_observation
         ).nanoseconds <= 500_000_000:
+            self.prev_wrench[:] = 0.0
             self.publish([0.0] * 4, now)
 
     def on_observation(self, message):
@@ -61,7 +66,11 @@ class RlPolicyNode(Node):
         if np.isfinite(action).all():
             now = self.get_clock().now()
             self.last_observation = now
-            self.publish(np.clip(action, -1, 1) * self.limits, now)
+            raw_wrench = np.clip(action, -1, 1) * self.limits
+            self.prev_wrench = (
+                self.smoothing_alpha * raw_wrench + (1.0 - self.smoothing_alpha) * self.prev_wrench
+            )
+            self.publish(self.prev_wrench, now)
 
 
 def main(args=None):

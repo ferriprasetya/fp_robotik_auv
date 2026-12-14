@@ -474,8 +474,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -485,8 +485,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -496,8 +496,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -507,8 +507,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -518,8 +518,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -529,8 +529,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -540,8 +540,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <namespace>bluerov2_heavy</namespace>
@@ -551,8 +551,8 @@
       <propeller_diameter>0.076</propeller_diameter>
       <velocity_control>true</velocity_control>
       <use_angvel_cmd>false</use_angvel_cmd>
-      <min_thrust_cmd>-40</min_thrust_cmd>
-      <max_thrust_cmd>40</max_thrust_cmd>
+      <min_thrust_cmd>-160</min_thrust_cmd>
+      <max_thrust_cmd>160</max_thrust_cmd>
     </plugin>
 
     <!-- ==================== DVL & depth ====================

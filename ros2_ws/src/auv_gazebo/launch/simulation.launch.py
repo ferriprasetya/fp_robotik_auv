@@ -53,7 +53,7 @@ def launch_setup(context, *args, **kwargs):
     world = LaunchConfiguration("world").perform(context)
     world_path = os.path.join(gazebo_share, "worlds", world)
     # Face Crack_03 on the west leg of the rig, looking along +X.
-    spawn = ("-17", "-9", "-6") if world == "oil_rig.sdf" else ("0.95", "0.0", "-3.65")
+    spawn = ("-19.5", "0.0", "2.5") if world == "oil_rig.sdf" else ("0.95", "0.0", "-3.65")
     bridge_path = os.path.join(gazebo_share, "config", "ros_gz_bridge.yaml")
     spawn_launch = os.path.join(description_share, "launch", "spawn_robot.launch.py")
 

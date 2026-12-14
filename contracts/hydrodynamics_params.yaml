@@ -31,7 +31,7 @@ robot:
 
 actuation:
   num_thrusters: 8
-  max_thrust_per_thruster: 40.0 # N (T200 approx)
+  max_thrust_per_thruster: 160.0 # N (4x scaled for strong Java Sea waves)
   # BlueROV2 Heavy 8-thruster layout in base_link frame (ENU: +X forward, +Y left, +Z up)
   # T1..T4: horizontal vectored (45 deg), T5..T8: vertical heave/roll/pitch
   thrusters:
@@ -69,10 +69,10 @@ actuation:
       direction: [0.0, 0.0, 1.0]
   # Wrench scaling limits for RL Action Space [-1, 1] -> [tau_x, tau_y, tau_z, tau_psi]
   wrench_limits:
-    fx_max: 80.0 # N (Surge)
-    fy_max: 80.0 # N (Sway)
-    fz_max: 100.0 # N (Heave)
-    tau_psi_max: 25.0 # N*m (Yaw)
+    fx_max: 320.0 # N (Surge)
+    fy_max: 320.0 # N (Sway)
+    fz_max: 360.0 # N (Heave)
+    tau_psi_max: 60.0 # N*m (Yaw)
 
 inspection:
   ideal_standoff_distance: 1.5 # m

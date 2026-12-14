@@ -26,9 +26,9 @@ class ThrusterAllocatorNode(Node):
         self.timeout = self.declare_parameter('command_timeout', 0.25).value
         self.odom_timeout = self.declare_parameter('odom_timeout', 0.25).value
         self.stabilize = self.declare_parameter('stabilize_roll_pitch', True).value
-        self.kp = np.array(self.declare_parameter('attitude_kp', [4.0, 4.0]).value)
-        self.kd = np.array(self.declare_parameter('attitude_kd', [1.0, 1.0]).value)
-        self.max_correction = self.declare_parameter('max_attitude_torque', 5.0).value
+        self.kp = np.array(self.declare_parameter('attitude_kp', [31.0, 31.0]).value)
+        self.kd = np.array(self.declare_parameter('attitude_kd', [5.8, 5.8]).value)
+        self.max_correction = self.declare_parameter('max_attitude_torque', 25.0).value
         self.command = None
         self.attitude = None
         self.last_tick = None
