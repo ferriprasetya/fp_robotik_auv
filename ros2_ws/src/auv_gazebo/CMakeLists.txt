@@ -70,6 +70,9 @@ if(GZ_GUI_LIBS)
     src/CameraFollowToggle.qrc
   )
   target_link_libraries(CameraFollowToggle ${GZ_GUI_LIBS})
+  if(gz-gui8_FOUND)
+    target_compile_definitions(CameraFollowToggle PRIVATE AUV_USE_CAMERA_TRACK_TOPIC)
+  endif()
 
   add_library(PidLidarMonitor SHARED
     src/PidLidarMonitor.hh

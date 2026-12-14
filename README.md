@@ -1,290 +1,154 @@
-# Autonomous Underwater Building & Offshore Structure Inspection Robot (ROS 2 & Gazebo)
+# BlueROV2 Heavy untuk Inspeksi Struktur Bawah Laut
 
-Final Project Mata Kuliah Robotika — **Kategori A (Autonomous Navigation)**.
+**[Tonton video demo di Google Drive](https://drive.google.com/drive/folders/1Ltk3iqD2RwVnjToMw6IXbEYe5oYdwKVh?usp=sharing)** · [Unduh pitch deck](ppt/Pitch%20Deck.pptx)
 
-* **Platform Robot:** BlueROV2 Heavy (6-DOF, 8 Thrusters, konfigurasi *over-actuated*)
-* **Tech Stack:** ROS 2 Humble, Gazebo Harmonic (`gz-sim`), EKF Sensor Fusion, OpenCV/CNN (Defect Detection), Gymnasium, Stable-Baselines3 (PPO/SAC), ONNX Runtime
-* **Tim:** 8 Orang (4 Sub-tim)
+Final Project Robotika, Kategori A (Autonomous Navigation). Tim beranggotakan 8 orang mengembangkan simulasi BlueROV2 Heavy dengan 6 derajat kebebasan dan 8 thruster. Robot bergerak menuju titik inspeksi, menjaga posisi di dekat struktur, dan mengirim data dari kamera, sonar, serta LiDAR ke ROS 2.
 
----
+[Quickstart](#quickstart) · [Demo RL E3](#demo-rl-e3) · [Hasil pengujian](#hasil-pengujian) · [Evaluasi ulang](#evaluasi-ulang) · [Struktur repo](#struktur-repo)
 
-## 1. Project Overview & Scope
+## Lingkup simulasi
 
-Proyek ini merancang dan mensimulasikan sistem **Autonomous 6-DOF ROV/AUV** untuk inspeksi struktur bawah laut (*submerged piers*, *dams*, dan *offshore foundations*) guna menggantikan penyelam manusia pada lingkungan bertekanan tinggi, visibilitas rendah, dan berarus kuat.
+- **Oil rig** (`oil_rig.sdf`) adalah world demo. Ground truth berisi [15 retakan, `Crack_01` sampai `Crack_15`](evaluation/config/oil_rig_defect_ground_truth.json). Label `CORROSION` yang muncul pada sebagian rekaman adalah prediksi CIELAB yang keliru untuk retakan tersebut.
+- **Submerged pier** (`submerged_pier.sdf`) adalah world uji terpisah dengan [aset retakan, karat, dan biofouling](ros2_ws/src/auv_gazebo/config/defect_ground_truth.json).
+- **Fisika** memakai langkah 1 ms, densitas air laut nominal 1.025 kg/m³, dan parameter hidrodinamika di [kontrak Fossen](contracts/hydrodynamics_params.yaml). Mode offshore menambahkan arus berlapis, turbulensi, dan gelombang. Preset Laut Jawa berasal dari profil [Copernicus Marine](contracts/java_sea_env_profile.json).
 
-### Tiga Kapabilitas Utama
-1. **6-DOF Inspection Path Navigation:** Menavigasi rute *3D waypoints* mengelilingi pilar struktur bawah laut secara otonom sambil menjaga *stand-off distance* optimal ($1.2\text{--}1.8\text{ m}$, ideal $1.5\text{ m}$), menghindari tabrakan, dan mengarahkan kamera/sonar tegak lurus ke permukaan pilar.
-2. **Station-Keeping under Ocean Currents:** Menahan posisi 6-DOF secara stabil di depan titik inspeksi selama $5\text{ detik}$ saat diterpa gangguan *lateral cross-current* hingga $0.5\text{ m/s}$.
-3. **Optical & Acoustic Defect Detection:** Memetakan dan mendeteksi cacat struktural (*concrete cracks*, *steel corrosion*, dan *marine biofouling*) menggunakan *Stereo RGB-D Camera* dan *Multibeam Sonar*.
+## Quickstart
 
-### Batasan Scope & Parameter Simulasi
-* **Pure Autonomous Navigation & Perception:** Tidak ada skenario *subsea docking* maupun manipulasi fisik (*robotic arm*).
-* **Fluid Density:** $\rho = 1025\text{ kg/m}^3$ (*seawater*).
-* **Current Disturbance:** Lateral flow hingga $0.5\text{ m/s}$ (konstan dan dinamis).
-* **Target Mesh:** *Submerged pier* / pilar *offshore* dengan tekstur dan geometri *3D cracks*, korosi, dan *biofouling*.
-* **Physics Step:** $1\text{ ms}$ ($1000\text{ Hz}$ solver di Gazebo Harmonic).
-* **Sonar Sensor Approximation:** *Multibeam Imaging Sonar* ($15\text{ Hz}$) diaproksimasi menggunakan `gpu_lidar` jarak pendek ditambah *Gaussian noise* untuk menjaga stabilitas FPS simulasi.
+### 1. Siapkan ROS 2 dan Gazebo
 
----
+Gunakan Ubuntu 26.04 dengan ROS 2 Lyrical dan Gazebo Jetty. Data uji Gazebo E3 di bawah diambil dengan Jazzy dan Harmonic pada Ubuntu 24.04. Lihat [pasangan ROS 2 dan Gazebo yang didukung](https://gazebosim.org/docs/jetty/ros_installation/).
 
-## 2. Arsitektur Sistem & Deep RL
+Contoh pemasangan dependensi di Ubuntu 26.04 setelah repositori APT ROS 2 dikonfigurasi:
 
-### 2.1 Sim-to-Sim Transfer Pipeline
-1. **Fast Offline Training:** Agen RL dilatih di *lightweight* Python/NumPy *environment* berbasis persamaan Fossen 6-DOF dengan *Domain Randomization* (arus lateral acak hingga $0.6\text{ m/s}$, variasi *linear/quadratic drag*, dan *sensor noise*).
-2. **High-Fidelity Validation (ROS 2 Humble + Gazebo Harmonic):** Model hasil *training* diekspor ke `.onnx` (`inspect_policy.onnx`) dan diintegrasikan langsung ke dalam *ROS 2 node graph* dengan *plug-and-play switch* melawan **Baseline 6-DOF PID + APF**.
-
-### 2.2 Arsitektur 4 Lapisan ROS 2 & FSM
-* **Layer 1 — Sensors (Gazebo):** `ros_gz_bridge` menjembatani `/imu/data` ($200\text{ Hz}$), `/dvl/vel` ($10\text{ Hz}$), `/depth`, `/cam/rgb` ($15\text{--}30\text{ fps}$), `/sonar` ($15\text{ Hz}$), dan `/thrusters/pwm` (8 channels).
-* **Layer 2 — Fusion & Vision:** `ekf_fusion_node` $\rightarrow$ `/odom/filtered`; `defect_detector_node` $\rightarrow$ `/inspect_surface`.
-* **Layer 3 — Autonomy (6-DOF):** `mission_planner_node` mengatur FSM (`TRANSIT` $\rightarrow$ `INSPECT_SCAN` $\rightarrow$ `STATION_KEEP` 5 detik saat cacat terdeteksi), `sensor_processor_node` $\rightarrow$ `/rl/observation`, lalu `rl_policy_node` *(Main)* atau `baseline_pid_node` *(Baseline)* $\rightarrow$ `/cmd_wrench`.
-* **Layer 4 — Actuation & Physics:** `thruster_allocator_node` memetakan `/cmd_wrench` ke 8 channel `/thrusters/pwm` via *Thruster Allocation Matrix* (TAM).
-
-Detail lengkap nama topik, tipe *message*, dan TF2 frames tersimpan di [contracts/topics_contract.md](./contracts/topics_contract.md).
-
-### 2.3 Formulasi Deep RL (`inspect_policy`)
-* **Observation Space ($O_t \in \mathbb{R}^{24}$):**
-  * Relative target position di *body frame*: $(\Delta x, \Delta y, \Delta z)$
-  * Surface-facing heading error: $(\sin(\Delta\psi), \cos(\Delta\psi))$
-  * 3D linear velocity & yaw rate: $(u, v, w, r)$
-  * Compressed 3D Multibeam Sonar: $3\text{ elevation} \times 5\text{ azimuth} = 15$ normalized minimum distance sectors.
-* **Action Space ($A_t \in [-1, 1]^4$):** $A_t = [\tau_x, \tau_y, \tau_z, \tau_\psi]$ (Surge, Sway, Heave, Yaw). Roll $\tau_\phi$ dan Pitch $\tau_\theta$ distabilkan secara kontinu oleh *hydrostatic buoyancy* dan *inner-loop attitude stabilizer* pada `thruster_allocator_node`.
-* **Multi-Objective Reward Function ($R_t$):**
-  $$R_t = w_1 (d_{t-1} - d_t) - w_2 \vert\Delta \psi_t\vert - w_3 \vert d_{\text{standoff}, t} - d_{\text{ideal}}\vert - w_4 \Vert\mathbf{a}_t\Vert^2 - w_5 R_{\text{proximity}} + R_{\text{station}} - R_{\text{collision}}$$
-  * $w_1 (d_{t-1} - d_t)$: Progres menuju *3D inspection waypoint*.
-  * $-w_2 \vert\Delta\psi_t\vert$: Menjaga kamera dan *scan cone* sonar menghadap permukaan pilar.
-  * $-w_3 \vert d_{\text{standoff}, t} - d_{\text{ideal}}\vert$: Menjaga jarak pandang optimal ($d_{\text{ideal}} = 1.5\text{ m}$).
-  * $-w_4 \Vert\mathbf{a}_t\Vert^2$: Mencegah *thruster saturation* dan menghemat energi.
-  * $R_{\text{station}}$: *Dense bonus* saat posisi bertahan dengan galat $< 0.15\text{ m}$ selama `STATION_KEEP`.
-
----
-
-## 3. Struktur Repository & Rincian Tugas Tiap Folder/Package
-
-Repository disusun berbasis modul/package agar tiap anggota bekerja paralel tanpa *merge conflict* sekaligus siap langsung di-build dengan `colcon build`.
-
-* **`contracts/`** — *PIC: Semua Sub-tim (Milestone 1 / T1.1)*
-  * **Isi:** `topics_contract.md` dan `hydrodynamics_params.yaml`.
-  * **Tugas:**
-    * Menyepakati dan mengunci seluruh kontrak topik ROS 2 (`/odom/filtered`, `/cmd_wrench`, `/inspect_surface`, dll.), dimensi $O_t$ (24-dim) & $A_t$ (4-dim), serta parameter fisika Fossen ($M, D$, *buoyancy*, dan geometri/limit 8 *thruster*) sebelum pengembangan paralel dimulai.
-  * **Definition of Done (DoD):** Seluruh sub-tim memakai nama topik dan parameter fisika tunggal dari folder ini.
-
-* **`ros2_ws/src/auv_interfaces/`** — *PIC: Shared (Anggota 7 & Anggota 4)*
-  * **Isi:** `msg/DefectDetection.msg`, `msg/MissionState.msg`.
-  * **Tugas:**
-    * Mendefinisikan custom ROS 2 message untuk komunikasi deteksi cacat (`/inspect_surface`) dan status FSM (`/fsm/state`).
-  * **DoD:** Package ter-build bersih oleh `colcon build` dan dapat diimpor oleh seluruh node Python/C++.
-
-* **`ros2_ws/src/auv_description/`** — *PIC: Anggota 1 (Sub-tim 1 — Prioritas Laptop RTX)*
-  * **Isi:** `urdf/`, `meshes/`, `config/`, `launch/`.
-  * **Tugas:**
-    * Setup & modifikasi URDF/SDF **BlueROV2 Heavy** beserta 8 *thruster* dan seluruh sensor: IMU ($200\text{ Hz}$), DVL ($10\text{ Hz}$), Stereo RGB-D ($30\text{ fps}$), Depth, dan Multibeam Sonar/`gpu_lidar` ($15\text{ Hz}$).
-    * Konfigurasi plugin fisika Gazebo Harmonic: `buoyancy` ($\rho = 1025\text{ kg/m}^3$), `hydrodynamics` (linear/quadratic drag & added mass yang sinkron dengan `contracts/hydrodynamics_params.yaml`), `thruster`, dan solver step $1\text{ ms}$.
-    * Membantu integrasi *end-to-end* di Gazebo (T4.1).
-  * **DoD (T2.1):** BlueROV2 mencapai *neutral buoyancy* ($\rho = 1025\text{ kg/m}^3$), physics step $1\text{ ms}$ stabil, dan 4 stream sensor aktif pada frekuensi target.
-
-* **`ros2_ws/src/auv_gazebo/`** — *PIC: Anggota 2 (Sub-tim 1 — Prioritas Laptop RTX)*
-  * **Isi:** `worlds/`, `models/`, `config/ros_gz_bridge.yaml`, `launch/`.
-  * **Tugas:**
-    * Membuat *submerged pier* / *offshore foundation world* di Gazebo lengkap dengan *3D cracks*, tekstur korosi, *biofouling*, dan efek pencahayaan *turbid water*.
-    * Mengonfigurasi gangguan arus lateral (*lateral cross-current*) hingga $0.5\text{ m/s}$ (konstan untuk skenario E2 dan dinamis $0.2\text{--}0.6\text{ m/s}$ untuk E3).
-    * Mengonfigurasi `ros_gz_bridge.yaml` dan *simulation launch file* untuk memunculkan world, robot (`auv_description`), dan bridge.
-    * Mendukung integrasi *end-to-end* (T4.1) dan pengambilan data eksperimen di Gazebo (T5.1).
-  * **DoD (T2.2):** World berisi pilar bawah laut dengan cacat visual/3D, arus lateral $0.5\text{ m/s}$ aktif, dan `ros_gz_bridge` berjalan tanpa error.
-
-* **`ros2_ws/src/auv_control_lowlevel/`** — *PIC: Anggota 3 (Sub-tim 2 — Bebas / CPU-Only)*
-  * **Isi:** `auv_control_lowlevel/ekf_fusion_node.py`, `thruster_allocator_node.py`, `config/`, `launch/`.
-  * **Tugas:**
-    * Mengimplementasikan/mengonfigurasi `ekf_fusion_node` (menggunakan `robot_localization` atau EKF kustom) untuk fusi `/imu/data`, `/dvl/vel`, dan `/depth` menjadi `/odom/filtered` bebas *drift*.
-    * Mengimplementasikan `thruster_allocator_node` untuk memetakan 6-DOF `/cmd_wrench` ke 8 channel `/thrusters/pwm` via *Thruster Allocation Matrix* (TAM) + *inner-loop* stabilisasi Roll/Pitch.
-    * Membantu kalibrasi *Sim-to-Sim gap* terkait skala *wrench* dan respons *thruster* (T4.2).
-  * **DoD (T2.3):** `/odom/filtered` terpublikasi stabil dan perintah `/cmd_wrench` menggerakkan 8 *thruster* BlueROV2 sesuai sumbu 6-DOF.
-
-* **`ros2_ws/src/auv_perception_baseline/`** — *PIC: Anggota 4 (Sub-tim 2 — Bebas / CPU-Only)*
-  * **Isi:** `auv_perception_baseline/defect_detector_node.py`, `baseline_pid_node.py`, `config/`, `launch/`.
-  * **Tugas:**
-    * Membangun `defect_detector_node` berbasis OpenCV / *lightweight* CNN untuk mendeteksi *concrete cracks*, *corrosion*, dan *biofouling* dari `/cam/rgb` yang dikombinasikan dengan `/sonar` dan `/odom/filtered` $\rightarrow$ `/inspect_surface`.
-    * Mengembangkan `baseline_pid_node` (**6-DOF PID + APF**) sebagai kontroler pembanding utama melawan agen Deep RL ($\rightarrow$ `/cmd_wrench`).
-    * Mendukung integrasi *end-to-end* (T4.1) dan benchmark deteksi cacat serta eksperimen PID (T5.1).
-  * **DoD (T2.4):** Detektor cacat mengenali retakan/korosi dari `/cam/rgb` beserta koordinat 3D, dan 6-DOF PID mampu mengikuti *waypoints* inspeksi di Gazebo.
-
-* **`rl_training/envs/`** — *PIC: Anggota 5 (Sub-tim 3 — iGPU / CPU-Only)*
-  * **Isi:** `submerged_inspect_env.py`, `__init__.py`.
-  * **Tugas:**
-    * Membangun `SubmergedInspectEnv` (Python/NumPy Gymnasium) menggunakan persamaan Fossen 6-DOF ($M\dot{\nu} + C(\nu)\nu + D(\nu)\nu + g(\eta) = \tau$) yang memuat parameter dari `contracts/hydrodynamics_params.yaml`.
-    * Mengimplementasikan *raycasting* pilar 3D ($3 \times 5 = 15$ sektor sonar) dan *Domain Randomization* (arus lateral acak $0\text{--}0.6\text{ m/s}$, variasi *drag*, dan *sensor noise*).
-    * Mendukung *ablation study* DR (T3.2) dan kalibrasi *Sim-to-Sim gap* (T4.2).
-  * **DoD (T2.5):** Env Fossen 6-DOF lulus `check_env()` Stable-Baselines3 dengan throughput $> 1000\text{ FPS}$.
-
-* **`rl_training/training/`** — *PIC: Anggota 6 (Sub-tim 3 — iGPU / CPU-Only)*
-  * **Isi:** `train.py`, `export_onnx.py`, `configs/default_config.yaml`.
-  * **Tugas:**
-    * Melakukan *reward shaping*, *hyperparameter tuning*, dan *training* `inspect_policy` menggunakan **SAC** dan **PPO** (minimal 3 *random seeds* per algoritma, dibantu eksekusi paralel tim).
-    * Menjalankan *ablation study* (*with DR* vs *without DR*), mengelola dashboard W&B/TensorBoard, dan mengekspor model terbaik ke `ros2_ws/src/auv_autonomy/models/inspect_policy.onnx`.
-    * Membantu kalibrasi *Sim-to-Sim gap* / *re-training* singkat dengan range DR diperlebar jika terjadi osilasi di Gazebo (T4.2).
-  * **DoD (T3.1 & T3.2):** *Reward curve* konvergen di minimal 3 *random seeds* dengan *mission success rate* $\ge 90\%$ dan *station-keeping error* $< 0.15\text{ m}$ di Fossen env; model pembanding DR dan `inspect_policy.onnx` siap diintegrasikan.
-
-* **`ros2_ws/src/auv_autonomy/`** — *PIC: Anggota 7 (Sub-tim 4 — RTX untuk Demo)*
-  * **Isi:** `auv_autonomy/mission_planner_node.py`, `sensor_processor_node.py`, `rl_policy_node.py`, `models/`, `config/`, `launch/`.
-  * **Tugas:**
-    * Setup awal Git repository & experiment tracking bersama Anggota 8 (T1.2).
-    * Membangun `mission_planner_node` (3D inspection waypoints + FSM `TRANSIT` / `INSPECT_SCAN` / `STATION_KEEP` + `/mission/markers`).
-    * Membangun `sensor_processor_node` (kompresi 15 sektor sonar + *relative target pose* via `tf2_ros` $\rightarrow$ `/rl/observation`).
-    * Membangun `rl_policy_node` (ONNX Runtime *inference* `inspect_policy.onnx` $\rightarrow$ `/cmd_wrench`).
-    * Melakukan integrasi *end-to-end* seluruh 4 lapisan ROS 2 di Gazebo (T4.1) termasuk *switch* kontroler RL vs PID, serta membantu kalibrasi *Sim-to-Sim gap* (T4.2).
-  * **DoD (T2.6 & T4.1):** Alur FSM & ONNX *dummy inference* terverifikasi; seluruh sistem berhasil menjalankan inspeksi pilar 3D, *station-keeping*, dan logging cacat secara *end-to-end* di Gazebo.
-
-* **`evaluation/` & `docs/`** — *PIC: Anggota 8 (Sub-tim 4 — + Semua Anggota untuk Laporan)*
-  * **Isi:** `evaluation/scripts/evaluate_bag.py`, `evaluation/rviz/`, `evaluation/results/`, `docs/`.
-  * **Tugas:**
-    * Setup experiment tracking & struktur dokumentasi bersama Anggota 7 (T1.2).
-    * Membuat skrip evaluasi otomatis dari `ros2 bag record` untuk menghitung seluruh 6 metrik validasi (Trajectory RMSE, Defect Detection Accuracy, Control Loop Latency, Settling Time, Energy Proxy, Sim-to-Sim Gap).
-    * Setup visualisasi RViz2 (*3D path*, *sonar cone*, *defect markers*).
-    * Menjalankan eksperimen kuantitatif E1–E4 bersama Anggota 4 & 2 (T5.1), menghasilkan grafik analisis, merekam video demo *split-screen* (Gazebo + RViz2 + Camera Defect Overlay), serta memimpin penyusunan laporan akhir & *slide* presentasi (T5.2).
-  * **DoD (T5.1 & T5.2):** Data rekaman lengkap terkumpul untuk SAC, PPO, dan 6-DOF PID pada seluruh skenario arus; grafik, video demo *split-screen*, laporan akhir, dan *slide* presentasi selesai.
-
----
-
-## 4. Alur Milestone & Dependensi
-
-1. **Milestone 1 — Interface Contract & Foundation:**
-   * `T1.1` Finalisasi `contracts/` *(Semua Sub-tim)*
-   * `T1.2` Setup Git Repo & W&B/TensorBoard *(Anggota 7, 8)*
-2. **Milestone 2 — Parallel Development:**
-   * `T2.1` URDF/SDF BlueROV2 & Hydrodynamics *(Anggota 1 | dep: T1.1)*
-   * `T2.2` 3D Submerged Pier World & Bridge *(Anggota 2 | dep: T1.1)*
-   * `T2.3` EKF Fusion & Thruster Allocator *(Anggota 3 | dep: T1.1, T2.1)*
-   * `T2.4` Defect Detector & Baseline 6-DOF PID *(Anggota 4 | dep: T1.1, T2.2, T2.3)*
-   * `T2.5` Gymnasium Env (`SubmergedInspectEnv`) + DR *(Anggota 5 | dep: T1.1)*
-   * `T2.6` Mission Planner, Sensor Processor & RL Policy Node *(Anggota 7 | dep: T1.1, T1.2)*
-3. **Milestone 3 — Offline Deep RL Training (Parallel across 8 Laptops):**
-   * `T3.1` Training & Tuning SAC vs PPO *(Anggota 6 + Tim | dep: T2.5)*
-   * `T3.2` DR Ablation & Export `inspect_policy.onnx` *(Anggota 5, 6 | dep: T3.1)*
-4. **Milestone 4 — Full-Stack Integration & Sim-to-Sim Validation:**
-   * `T4.1` Integrasi `inspect_policy.onnx` & `defect_detector_node` di Gazebo *(Anggota 7, 1, 2, 4 | dep: T2.2, T2.3, T2.4, T2.6, T3.2)*
-   * `T4.2` Sim-to-Sim Gap Calibration *(Anggota 5, 6, 3, 7 | dep: T4.1)*
-5. **Milestone 5 — Experiments, Analysis & Finalization:**
-   * `T5.1` Quantitative Experiment Runs (`ros2 bag` & Defect Benchmark) *(Anggota 8, 4, 2 | dep: T4.2)*
-   * `T5.2` Analysis Plotting, Split-Screen Demo Video & Final Report *(Anggota 8 + Semua | dep: T5.1)*
-
----
-
-## 5. Rencana Eksperimen & Metrik Evaluasi
-
-### Strategi Paralelisme 8 Laptop
-* **Laptop iGPU / CPU-Only:** Menjalankan *training* variasi *random seeds* (minimal 3 *seeds* untuk SAC & PPO), *reward shaping*, dan *DR ablation* di `SubmergedInspectEnv`.
-* **Laptop RTX:** Menjalankan simulasi Gazebo Harmonic (GUI + `gpu_lidar` + Stereo RGB-D), evaluasi `defect_detector_node`, dan perekaman `ros2 bag`.
-
-### Gazebo Experiment Matrix (10 Trials per Kontroler: SAC, PPO, 6-DOF PID)
-* **E1 (Calm Water Inspection):** $v_{\text{current}} = 0.0\text{ m/s}$ — Validasi dasar *Trajectory RMSE*, *stand-off distance*, dan akurasi deteksi cacat.
-* **E2 (Constant Cross-Current):** $v_{\text{current}} = 0.5\text{ m/s}$ lateral flow — Target benchmark RMSE $< 0.10\text{ m}$ tanpa *thruster saturation*.
-* **E3 (Dynamic / Turbulent Current):** $v_{\text{current}} \in [0.2, 0.6]\text{ m/s}$ berubah arah & magnitudo — Uji keunggulan adaptasi Deep RL dibanding 6-DOF PID statis saat *station-keeping*.
-* **E4 (Sim-to-Sim Ablation):** Kondisi E3: RL *with DR* vs RL *without DR* — Mengukur efektivitas *Domain Randomization*.
-
-### 6 Metrik Validasi
-1. **Trajectory & Station-Keeping RMSE (m)** terhadap *3D inspection path* dan titik *station-keeping*.
-2. **Disturbance Rejection & Control Loop Latency:** *Settling time* ($\text{s}$) saat *step lateral current*, *thruster saturation rate*, dan latensi loop EKF + Policy + TAM ($\text{ms}$).
-3. **Defect Detection Accuracy / Recall (%):** Persentase *cracks* & *corrosion* yang terdeteksi di bawah pencahayaan *turbid*.
-4. **Obstacle Clearance & Collision Rate (%):** Frekuensi tabrakan serta deviasi *stand-off distance* dari $1.5\text{ m}$.
-5. **Control Effort / Energy Proxy:**
-   $$E_{\text{proxy}} = \sum_{t=0}^{T} \sum_{i=1}^{8} \tau_{i,t}^2 \Delta t$$
-6. **Sim-to-Sim Transfer Gap:** Perbandingan *success rate* dan *RMSE* antara Fossen Python env vs Gazebo Harmonic.
-
----
-
-## 6. Risk Management & Fallback Plan
-
-* **EKF Sensor Fusion sulit dituning / *drift*:** Gunakan paket standar `robot_localization` (`ekf_node`) dengan konfigurasi minimal (orientasi IMU + *linear velocity* DVL + *z* depth), atau fallback sementara ke `/odom` *ground truth* + *Gaussian noise* terukur saat *debugging* kontroler.
-* **Sim-to-Sim Gap saat langsung output `/cmd_wrench`:** Ubah output `rl_policy_node` menjadi *high-level velocity command* (`/cmd_vel`) lalu teruskan ke *inner-loop velocity PID* sebelum masuk ke `thruster_allocator_node`.
-* **Beban komputasi tinggi (RGB-D + `gpu_lidar` + Defect CNN bersamaan):** Turunkan resolusi `/cam/rgb` ke $640 \times 480$ @ $15\text{ fps}$ dan gunakan metode OpenCV (*edge/color thresholding* + kontur) sebagai alternatif ringan jika CNN terlalu berat.
-
----
-
-## 7. Git Workflow (Anti-Conflict)
-
-1. **Kunci `contracts/` dulu (T1.1).** Jangan ubah nama topik, tipe *message*, atau parameter fisika tanpa diskusi tim.
-2. **Satu branch per anggota:**
-   ```bash
-   git checkout -b feat/a1-bluerov-urdf      # Anggota 1
-   git checkout -b feat/a2-pier-world        # Anggota 2
-   git checkout -b feat/a3-ekf-tam           # Anggota 3
-   git checkout -b feat/a4-defect-pid        # Anggota 4
-   git checkout -b feat/a5-fossen-env        # Anggota 5
-   git checkout -b feat/a6-rl-training       # Anggota 6
-   git checkout -b feat/a7-autonomy-nodes    # Anggota 7
-   git checkout -b feat/a8-eval-rviz         # Anggota 8
-   ```
-3. **Edit hanya di folder/package milik sendiri.** Jika butuh perubahan di `contracts/` atau `auv_interfaces/`, buat Pull Request terpisah dan kabari tim.
-
----
-
-## 8. Quickstart
-
-### Build ROS 2 Workspace (ROS 2 Humble / Jazzy / Lyrical)
 ```bash
-# Sesuaikan distro ROS 2 (/opt/ros/humble, /opt/ros/jazzy, atau /opt/ros/lyrical)
+sudo apt update
+sudo apt install ros-lyrical-ros-base ros-lyrical-ros-gz \
+  ros-lyrical-gz-sim-vendor ros-lyrical-robot-localization \
+  ros-lyrical-xacro ros-lyrical-robot-state-publisher ros-lyrical-cv-bridge \
+  ros-lyrical-ament-cmake-pytest ros-lyrical-rviz2 \
+  python3-colcon-common-extensions python3-scipy python3-opencv \
+  python3-onnxruntime python3-matplotlib
+```
+
+Di CachyOS, jalankan langkah Ubuntu di dalam `distrobox enter ros2` jika container itu sudah tersedia. Kalau prompt memakai fish, ketik `bash` dulu untuk membaca `setup.bash`.
+
+### 2. Build dari root repo
+
+```bash
+export PATH="/usr/bin:$PATH"
 source /opt/ros/lyrical/setup.bash
-cd ros2_ws
-colcon build --symlink-install
-source install/setup.bash
+(cd ros2_ws && colcon build --symlink-install --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3)
+source ros2_ws/install/setup.bash
 ```
 
-*(Jika memakai ROS 2 Lyrical, pastikan paket berikut terpasang untuk `auv_control_lowlevel`: `sudo apt install -y ros-lyrical-robot-localization python3-scipy`.)*
+Jalankan dua perintah `source` lagi di setiap terminal baru. Kalau build lama mengambil Python dari PlatformIO atau virtual environment, buka Bash baru dan build ulang dengan `--cmake-clean-cache`.
 
-### Menjalankan Simulasi Penuh (1 Terminal — Recommended)
+### 3. Jalankan Gazebo dengan PID + APF
+
 ```bash
-# Default: world oil_rig.sdf + ikan dinamis (marine_life:=true) + GUI + Camera Preview
-# Sesuaikan distro ROS 2 (/opt/ros/humble, /opt/ros/jazzy, atau /opt/ros/lyrical)
-source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch auv_gazebo full_simulation.launch.py
-# (Opsional ganti world: world:=submerged_pier.sdf | matikan ikan: marine_life:=false)
-# (Opsional mode Laut Jawa: tambahkan offshore_physics:=true java_sea_preset:=java_sea_west_monsoon)
-# (Opsional tanpa GUI: tambahkan headless:=true | tanpa target otomatis: publish_target_pose:=false)
+ros2 launch auv_gazebo full_simulation.launch.py \
+  controller:=pid world:=oil_rig.sdf scenario:=E1 \
+  offshore_physics:=false java_sea_preset:='' marine_life:=false \
+  headless:=false camera_preview:=true
 ```
 
-### Menjalankan Simulasi Penuh + Camera Preview (4 Terminal Terpisah)
+Gunakan `headless:=true camera_preview:=false` untuk berjalan tanpa jendela. Jika Gazebo di Distrobox tidak menemukan world, coba `export GZ_IP=127.0.0.1` untuk demo satu mesin. Jika GUI bermasalah di Wayland, coba `QT_QPA_PLATFORM=xcb QSG_RHI_BACKEND=opengl` sebelum perintah launch.
+
+## Demo RL E3
+
+Perintah berikut menggunakan `rl_model` dan argumen spawn yang ditambahkan di [integrasi end-to-end](https://github.com/ferriprasetya/fp_robotik_auv/pull/38). Jika `ros2 launch auv_gazebo full_simulation.launch.py --show-args` belum menampilkan argumen tersebut di `main`, build branch `feat/end-to-end` di worktree tersendiri:
+
 ```bash
-# Terminal 1 — Gazebo + BlueROV2 Heavy + Camera Preview (pojok kanan atas)
-source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch auv_gazebo simulation.launch.py scenario:=E1 headless:=false camera_preview:=true
-# (Opsional mode Laut Jawa: tambahkan offshore_physics:=true java_sea_preset:=java_sea_west_monsoon)
-
-# Terminal 2 — EKF Sensor Fusion + Thruster Allocator (Anggota 3)
-source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch auv_control_lowlevel lowlevel.launch.py contract_path:="$(pwd)/contracts/hydrodynamics_params.yaml"
-
-# Terminal 3 — Defect Detector (CNN ONNX) + Baseline 6-DOF PID+APF (Anggota 4)
-source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch auv_perception_baseline perception_baseline.launch.py use_sim_time:=true
-
-# Terminal 4 — Kirim Target Pose agar robot bergerak (atau jalankan mission_planner_node A7)
-source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
-ros2 topic pub -r 10 /target_pose geometry_msgs/msg/PoseStamped "{header: {frame_id: 'odom'}, pose: {position: {x: 1.5, y: 0.5, z: -3.65}, orientation: {w: 1.0}}}"
+git fetch origin
+git worktree add --detach ../fp_robotik_auv-e3 origin/feat/end-to-end
+cd ../fp_robotik_auv-e3
 ```
 
-### Demo Visual Ombak Laut Jawa + Camera Preview Orbit
+Di worktree itu, ulangi langkah build dan sourcing di [Quickstart](#quickstart). Pastikan Python ROS 2 dapat memuat `rclpy` dan `onnxruntime`. Jika ONNX Runtime ada di virtual environment yang memakai versi Python yang sama dengan ROS 2, tambahkan `rl_python:=/path/ke/venv/bin/python` pada perintah launch.
+
 ```bash
-source /opt/ros/lyrical/setup.bash && source ros2_ws/install/setup.bash
-ros2 launch auv_gazebo java_sea_visual_demo.launch.py java_sea_preset:=java_sea_west_monsoon headless:=false
+ros2 launch auv_gazebo full_simulation.launch.py \
+  controller:=rl rl_model:=inspect_policy.onnx \
+  scenario:=E3 offshore_physics:=true marine_life:=true \
+  spawn_x:=-26.0 spawn_y:=-16.0 spawn_z:=-0.25 \
+  target_x:=9.6 target_y:=7.0 target_z:=-6.0
 ```
 
-### Setup Python Environment (Offline RL Training)
+- **Spawn** memakai koordinat Gazebo `world`. **Target** dipublikasikan dalam frame `odom`, dengan X dan Y relatif ke posisi spawn dan Z mengikuti kedalaman absolut. Dalam contoh ini target setara dengan `(-16.4, -9.0, -6.0)` di `world`. Baca [kontrak frame dan topik](contracts/topics_contract.md).
+- Contoh memakai preset default `java_sea_west_monsoon`. Untuk memakai profil dasar E3, kosongkan preset dengan `java_sea_preset:=''`. Matikan `offshore_physics` juga bila ingin mengisolasi profil arus dasar benchmark dari gelombang dan turbulensi.
+- Launcher menerbitkan satu target tetap. Demo beberapa waypoint di laporan Worker 1 adalah skenario tersendiri.
+- Ganti ke `controller:=pid` untuk pembanding, atau gunakan `rl_model:=inspect_policy_nodr.onnx` untuk policy SAC yang dilatih tanpa domain randomization.
+
+Pantau simulasi dari terminal kedua setelah sourcing:
+
 ```bash
-cd rl_training
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+ros2 topic echo /odom/filtered --field pose.pose.position
+ros2 topic hz /rl/observation
+rviz2 -d evaluation/rviz/inspection_monitor.rviz --ros-args -p use_sim_time:=true
 ```
 
----
+## Hasil pengujian
 
-## 9. Sumber Data Oseanografi (Laut Jawa)
+### Gazebo E3 dengan policy SAC
 
-- **Copernicus Marine Service:** [https://data.marine.copernicus.eu/](https://data.marine.copernicus.eu/)
-  - Produk Fisika Laut (`GLOBAL_MULTIYEAR_PHY_001_030` / GLORYS12V1): digunakan sebagai acuan profil arus laut (`uo`, `vo`), suhu (`thetao`), dan salinitas (`so`) lintas kedalaman untuk skenario simulasi lepas pantai Laut Jawa.
+[Percobaan live Worker 1](https://github.com/ferriprasetya/fp_robotik_auv/blob/c3bce3e5a5bd14859283c649930583e935f39afe/evaluation/results/anggota_6/README.md) memakai `inspect_policy.onnx` dengan target `(1.5, 0.0, -6.0)` dalam frame `odom`. Ini berbeda dari contoh spawn dan target di atas.
 
----
+| Metrik | Hasil |
+| --- | ---: |
+| Telemetri | 480 sampel selama 9,58 detik simulasi |
+| Galat posisi awal → akhir | 1,645 → 0,128 m |
+| Galat posisi terkecil | 0,078 m |
+| RMSE posisi pada 5 detik terakhir | **0,126 m** |
+| Selisih terhadap RMSE offline seed 3000–3019 | 0,012 m |
 
-## 10. Dataset Deteksi Kerusakan Oil Rig (Multimodal RGB + 360° LiDAR)
+[Data CSV](https://github.com/ferriprasetya/fp_robotik_auv/blob/c3bce3e5a5bd14859283c649930583e935f39afe/evaluation/results/anggota_6/gazebo_sim2sim_e3.csv) · [Grafik live](https://github.com/ferriprasetya/fp_robotik_auv/blob/c3bce3e5a5bd14859283c649930583e935f39afe/evaluation/results/anggota_6/gazebo_sim2sim_live.png) · [Demo waypoint (GIF)](https://github.com/ferriprasetya/fp_robotik_auv/blob/c3bce3e5a5bd14859283c649930583e935f39afe/evaluation/results/anggota_6/gazebo_rl_live_demo.gif)
 
-- **Kaggle Dataset (Public):** [https://www.kaggle.com/datasets/melekbengi/auv-oil-rig-multimodal-corrosion-dataset](https://www.kaggle.com/datasets/melekbengi/auv-oil-rig-multimodal-corrosion-dataset)
-  - Berisi **600 sampel multimodal tersinkronisasi** dari kamera depan `bluerov2_heavy` (`/cam/rgb`, `640×480`) dan point cloud LiDAR 360° (`/lidar/points`, `.npz` + fitur spasial di `manifest.csv`) untuk 2 kelas (`none`: 300, `corrosion`: 300).
+### Evaluasi offline di simulator Fossen
+
+DR berarti *domain randomization*. Tabel membedakan DR saat pelatihan dan saat evaluasi.
+
+| Policy | Kondisi evaluasi | Misi berhasil | RMSE posisi |
+| --- | --- | ---: | ---: |
+| SAC Worker 1, dilatih dengan DR | DR aktif, seed 2500–2519 | **19/20 (95%)** | **0,075 m** |
+| SAC Worker 1, dilatih dengan DR | DR nonaktif, seed 2000–2019 | 17/20 (85%) | 0,162 m |
+| SAC Worker 1, dilatih dengan DR | DR aktif, seed 3000–3019 | 18/20 (90%) | 0,114 m |
+| PPO seed 42, dilatih dengan DR | DR aktif, seed 3000–3019 | 18/20 (90%) | 0,073 m |
+| PPO seed 101, dilatih dengan DR | DR aktif, seed 3000–3019 | 19/20 (95%) | 0,082 m |
+| SAC Worker 6, dilatih tanpa DR | DR aktif, seed 2500–2519 | 8/20 (40%) | 0,992 m |
+| SAC Worker 6, dilatih tanpa DR | DR nonaktif, seed 2000–2019 | 8/20 (40%) | 0,496 m |
+
+Sumber data mencakup [SAC Worker 1](https://github.com/ferriprasetya/fp_robotik_auv/blob/c3bce3e5a5bd14859283c649930583e935f39afe/evaluation/results/worker1_sac_offline_metrics.json), [hasil PPO](evaluation/results/anggota_3/README.md), dan [SAC Worker 6](evaluation/results/worker6_nodr_offline_metrics.json). Strategi fallback S202 dilaporkan terpisah di [TRAINING_PLAN.md](TRAINING_PLAN.md). Seed dan metode agregasi RMSE berbeda antarblok. Benchmark SAC, PPO, dan PID di Gazebo pada protokol yang sama belum tersedia.
+
+Validasi [world dan sensor](docs/anggota_2_implementation_report.md) mencatat 12/12 tes paket Gazebo lulus, DVL 10 Hz, dan sonar sekitar 15 Hz dalam laporan tersebut.
+
+## Evaluasi ulang
+
+| Skenario | Profil dasar | Tujuan |
+| --- | --- | --- |
+| E1 | Air tenang, 0 m/s | Cek sensor dan kontrol dasar |
+| E2 | Arus silang, 0,5 m/s | Ukur kemampuan menjaga posisi |
+| E3 | Arus dinamis, 0,2–0,6 m/s | Ukur respons terhadap gangguan |
+| E4 | Profil dasar E3 | Bandingkan SAC dengan dan tanpa DR |
+
+Rekam dari terminal lain ketika simulasi sudah berjalan. Contoh ini memakai konfigurasi E3 dengan spawn bawaan:
+
+```bash
+bash evaluation/scripts/record_experiment_bag.sh E3 sac 01 120
+python3 evaluation/scripts/evaluate_bag.py \
+  --bag evaluation/bags/E3/sac/trial_01 --world oil_rig \
+  --output-dir evaluation/results/E3_sac_trial_01
+```
+
+CLI evaluator memakai offset spawn bawaan untuk pemetaan `odom` ke `world`. Untuk spawn khusus, pakai offset X dan Y yang sesuai saat memanggil `evaluate_telemetry(..., spawn_offset_xy=...)`, terutama untuk mencocokkan titik retakan dengan ground truth. Lihat [panduan evaluasi](evaluation/README.md) untuk agregasi trial, plot, dan evaluasi model offline.
+
+## Struktur repo
+
+| Folder | Isi |
+| --- | --- |
+| [`ros2_ws/src/`](ros2_ws/src/) | Model BlueROV2, Gazebo dan bridge, EKF dan alokasi thruster, persepsi/PID, inferensi RL, dan pesan ROS 2 |
+| [`contracts/`](contracts/) | Topik, frame, parameter hidrodinamika, dan profil arus |
+| [`rl_training/`](rl_training/) | Simulator Fossen, pelatihan SAC/PPO, konfigurasi DR, dan ekspor ONNX |
+| [`evaluation/`](evaluation/) | Ground truth, perekam rosbag, evaluator, RViz, dan hasil |
+| [`docs/`](docs/) dan [`ppt/`](ppt/) | Laporan simulasi, dokumentasi, dan pitch deck |
+
+Model `inspect_policy.onnx` menerima 40 fitur: 9 untuk keadaan relatif dan gerak, 15 sektor sonar, dan 16 sektor LiDAR. Model menghasilkan 4 aksi (surge, sway, heave, yaw). `sensor_processor_node` menyusun observasi, `rl_policy_node` mengirim `/cmd_wrench`, dan `thruster_allocator_node` menerjemahkannya menjadi perintah untuk 8 thruster. Lihat [panduan pelatihan](rl_training/README.md) dan [kontrak observasi](contracts/topics_contract.md#3-deep-rl-space-contract-o_t--a_t).

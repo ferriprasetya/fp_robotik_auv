@@ -32,6 +32,27 @@ class RlPolicyNode(Node):
                 or inputs[0].shape[1:] != [40] or len(outputs) != 1 or outputs[0].shape[1:] != [4]):
             raise ValueError(f'{model}: expected float observations [batch, 40] and actions [batch, 4]')
         self.input_name = inputs[0].name
+        default_fallback = (
+            'inspect_policy_s202_fallback.onnx'
+            if model.name == 'inspect_policy_s202.onnx' else ''
+        )
+        fallback = self.declare_parameter('fallback_path', default_fallback).value
+        self.fallback_session = None
+        if fallback:
+            fallback_path = Path(fallback).expanduser()
+            if fallback_path.parent == Path('.') and not fallback_path.is_file():
+                fallback_path = Path(get_package_share_directory('auv_autonomy')) / 'models' / fallback_path
+            self.fallback_session = ort.InferenceSession(
+                str(fallback_path), sess_options=options, providers=['CPUExecutionProvider']
+            )
+            fallback_inputs, fallback_outputs = self.fallback_session.get_inputs(), self.fallback_session.get_outputs()
+            if (len(fallback_inputs) != 1 or fallback_inputs[0].type != 'tensor(float)'
+                    or fallback_inputs[0].shape[1:] != [40] or len(fallback_outputs) != 1
+                    or fallback_outputs[0].shape[1:] != [4]):
+                raise ValueError(f'{fallback_path}: expected float observations [batch, 40] and actions [batch, 4]')
+        self.switch_seconds = float(self.declare_parameter('switch_seconds', 40.0).value)
+        self.episode_seconds = float(self.declare_parameter('episode_seconds', 60.0).value)
+        self.started = None
         self.last_observation = None
         self.smoothing_alpha = float(
             np.clip(self.declare_parameter('wrench_smoothing_alpha', 0.35).value, 0.05, 1.0)
@@ -62,9 +83,17 @@ class RlPolicyNode(Node):
         observation = np.asarray(message.data, dtype=np.float32)
         if observation.shape != (40,) or not np.isfinite(observation).all():
             return
-        action = self.session.run(None, {self.input_name: observation[None, :]})[0][0]
+        now = self.get_clock().now()
+        if self.started is None or now < self.started:
+            self.started = now
+        elapsed = (now - self.started).nanoseconds / 1e9
+        if self.fallback_session is not None and elapsed >= self.episode_seconds:
+            self.prev_wrench[:] = 0.0
+            self.publish(self.prev_wrench, now)
+            return
+        session = self.fallback_session if self.fallback_session is not None and elapsed >= self.switch_seconds else self.session
+        action = session.run(None, {session.get_inputs()[0].name: observation[None, :]})[0][0]
         if np.isfinite(action).all():
-            now = self.get_clock().now()
             self.last_observation = now
             raw_wrench = np.clip(action, -1, 1) * self.limits
             self.prev_wrench = (
